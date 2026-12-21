@@ -558,7 +558,7 @@ func barraDeMenus() {
 
 // ===================================================================== terminal
 
-func terminal(o Opcoes, mostrar bool) {
+func terminal(o Opcoes, mostrar bool, limite time.Duration) {
 	fmt.Println("Preparando a gravação...")
 	g, err := Comecar(o)
 	if err != nil {
@@ -574,7 +574,16 @@ func terminal(o Opcoes, mostrar bool) {
 	fmt.Printf("\n● GRAVANDO a tela %d, %s, em %s\n  Aperte Enter para parar.\n\n", o.Tela, modo, g.Arquivo)
 
 	parar := make(chan struct{}, 1)
-	go func() { bufio.NewReader(os.Stdin).ReadString('\n'); parar <- struct{}{} }()
+	go func() {
+		// Sem teclado (rodando em segundo plano), o stdin já vem fechado: aí
+		// só o sinal (kill -TERM) ou o -duracao param, não o fim do stdin.
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err == nil {
+			parar <- struct{}{}
+		}
+	}()
+	if limite > 0 {
+		go func() { time.Sleep(limite); parar <- struct{}{} }()
+	}
 	sinais := make(chan os.Signal, 1)
 	signal.Notify(sinais, os.Interrupt, syscall.SIGTERM)
 	go func() { <-sinais; parar <- struct{}{} }()
@@ -616,6 +625,7 @@ func main() {
 	largura := flag.Int("largura", 1920, "largura do vídeo (0 = tamanho real da tela)")
 	saida := flag.String("saida", "", "arquivo de saída (padrão: Mesa/gravacao-<data>.mp4)")
 	mostrar := flag.Bool("mostrar", true, "abre o Finder no arquivo quando termina")
+	limite := flag.Duration("duracao", 0, "para sozinho depois desse tempo (ex.: 90s, 5m); 0 = só com Enter ou kill -TERM")
 	listar := flag.Bool("listar", false, "mostra as telas e microfones que o ffmpeg enxerga")
 	flag.Parse()
 
@@ -632,7 +642,7 @@ func main() {
 			}
 		}
 	case *noTerminal:
-		terminal(Opcoes{Tela: *tela, Som: *som, Webcam: *webcamFlag, Canto: *canto, Largura: *largura, FPS: *fps, Saida: *saida}, *mostrar)
+		terminal(Opcoes{Tela: *tela, Som: *som, Webcam: *webcamFlag, Canto: *canto, Largura: *largura, FPS: *fps, Saida: *saida}, *mostrar, *limite)
 	default:
 		barraDeMenus()
 	}
