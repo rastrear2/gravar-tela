@@ -9,6 +9,8 @@ Código aberto, licença GPL-3.0 (ver `LICENSE`). A gravação é feita pelo
 
 ## Instalar
 
+**[Baixe a versão mais recente](https://github.com/rastrear2/gravar-tela/releases/latest)**, com o `.dmg` para Mac e o instalador para Windows.
+
 | Sistema | Arquivo | Observação |
 |---|---|---|
 | Mac (macOS 13 ou mais novo, chip Apple ou Intel) | `Gravar-Tela-<versão>-mac.dmg` | Abra o .dmg e arraste o Gravar Tela para Aplicativos. Na primeira gravação o Mac pede a permissão de Gravação de Tela (e de Microfone e Câmera, se usar). |
