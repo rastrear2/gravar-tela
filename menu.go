@@ -141,6 +141,7 @@ func barraDeMenus() {
 				item.Disable()
 			}
 			var area *Area
+			registrar(fmt.Sprintf("gravar: som=%v tela=%d área=%v", som, tela, comArea))
 			if comArea {
 				mostrarEstado("⬚ Escolha a área…", corApagado, "Arraste para escolher a área; Esc cancela")
 				t, a, ok := selecionarArea()

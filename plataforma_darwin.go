@@ -181,17 +181,25 @@ func mostrarContagem(segundos, tela int, area *Area) {
 func selecionarArea() (int, Area, bool) {
 	ajudante := ajudanteDoMac()
 	if ajudante == "" {
+		registrar("seleção de área: não achei o ajudante (Contents/Resources/contagem)")
 		return 0, Area{}, false
 	}
-	out, err := exec.Command(ajudante, "selecionar").Output()
+	registrar("seleção de área: abrindo " + ajudante)
+	var erros strings.Builder
+	cmd := exec.Command(ajudante, "selecionar")
+	cmd.Stderr = &erros
+	out, err := cmd.Output()
 	if err != nil {
+		registrar(fmt.Sprintf("seleção de área: saiu sem área (%v) %s", err, erros.String()))
 		return 0, Area{}, false
 	}
 	var tela int
 	var a Area
 	if n, _ := fmt.Sscan(string(out), &tela, &a.X, &a.Y, &a.L, &a.A); n != 5 || !areaValida(a) {
+		registrar(fmt.Sprintf("seleção de área: resposta estranha %q", out))
 		return 0, Area{}, false
 	}
+	registrar(fmt.Sprintf("seleção de área: tela %d, %+v", tela, a))
 	return tela, a, true
 }
 

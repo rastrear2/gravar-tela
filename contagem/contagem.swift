@@ -63,25 +63,16 @@ janela.ignoresMouseEvents = true
 janela.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
 // O fundo escurecido; com área, ela fica clara e com borda, para a pessoa
-// ver o que vai entrar no vídeo.
-class Fundo: NSView {
-    var area: NSRect?
-    override func draw(_ r: NSRect) {
-        NSColor.black.withAlphaComponent(0.32).setFill()
-        bounds.fill()
-        if let a = area {
-            NSColor.clear.setFill()
-            a.fill(using: .copy)
-            NSColor.white.withAlphaComponent(0.9).setStroke()
-            let borda = NSBezierPath(rect: a.insetBy(dx: -1.5, dy: -1.5))
-            borda.lineWidth = 3
-            borda.stroke()
-        }
-    }
-}
-let raiz = Fundo(frame: NSRect(origin: .zero, size: tela.frame.size))
-raiz.area = area
+// ver o que vai entrar no vídeo. Em camadas: desenhar no draw(_:) de uma
+// janela transparente não escurecia nada (21/12/2026).
+let raiz = NSView(frame: NSRect(origin: .zero, size: tela.frame.size))
+raiz.wantsLayer = true
 janela.contentView = raiz
+let escuro = camadaEscura(raiz.bounds, furo: area, alfa: 0.32)
+raiz.layer?.addSublayer(escuro)
+if let a = area {
+    raiz.layer?.addSublayer(camadaDaBorda(a, largura: 3))
+}
 
 // O painel de vidro no meio (da tela, ou da área).
 let lado: CGFloat = 320
@@ -218,6 +209,43 @@ Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { t in
 }
 app.run()
 
+// ==== Camadas comuns ====
+
+// camadaEscura: o véu escuro, com um furo transparente onde fica a área.
+func camadaEscura(_ limites: NSRect, furo: NSRect?, alfa: CGFloat) -> CAShapeLayer {
+    let c = CAShapeLayer()
+    c.frame = limites
+    c.fillRule = .evenOdd
+    c.fillColor = NSColor.black.withAlphaComponent(alfa).cgColor
+    c.path = caminhoComFuro(limites, furo)
+    return c
+}
+
+func caminhoComFuro(_ limites: NSRect, _ furo: NSRect?) -> CGPath {
+    let p = CGMutablePath()
+    p.addRect(limites)
+    if let f = furo, f.width > 0, f.height > 0 { p.addRect(f) }
+    return p
+}
+
+func camadaDaBorda(_ r: NSRect, largura: CGFloat) -> CAShapeLayer {
+    let c = CAShapeLayer()
+    c.fillColor = nil
+    c.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
+    c.lineWidth = largura
+    c.path = CGPath(rect: r.insetBy(dx: -largura / 2, dy: -largura / 2), transform: nil)
+    return c
+}
+
+func rotulo(_ t: String, tamanho: CGFloat, peso: NSFont.Weight, alfa: CGFloat = 1) -> NSTextField {
+    let r = NSTextField(labelWithString: t)
+    r.font = NSFont.systemFont(ofSize: tamanho, weight: peso)
+    r.textColor = NSColor.white.withAlphaComponent(alfa)
+    r.alignment = .center
+    r.sizeToFit()
+    return r
+}
+
 // ==== Seleção de área ====
 
 // A janela sem borda só recebe o teclado (o Esc) se disser que pode.
@@ -231,76 +259,97 @@ class VistaDeSelecao: NSView {
     let escala: CGFloat
     var inicio: NSPoint?
     var fim: NSPoint?
+    let escuro: CAShapeLayer
+    let borda = CAShapeLayer()
+    let aviso: NSView
+    let medida = NSTextField(labelWithString: "")
     static var todas: [VistaDeSelecao] = []
 
     init(frame: NSRect, indice: Int, escala: CGFloat) {
         self.indice = indice
         self.escala = escala
+        escuro = camadaEscura(NSRect(origin: .zero, size: frame.size), furo: nil, alfa: 0.45)
+        // O aviso no meio: um cartão escuro com duas linhas.
+        let titulo = rotulo("Arraste para escolher a área que vai ser gravada", tamanho: 22, peso: .semibold)
+        let dica = rotulo("Esc ou o botão direito cancelam", tamanho: 15, peso: .regular, alfa: 0.75)
+        let w = max(titulo.frame.width, dica.frame.width) + 56
+        let h: CGFloat = 96
+        let cartao = NSView(frame: NSRect(x: (frame.width - w) / 2, y: (frame.height - h) / 2, width: w, height: h))
+        cartao.wantsLayer = true
+        cartao.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.85).cgColor
+        cartao.layer?.cornerRadius = 18
+        titulo.frame.origin = CGPoint(x: (w - titulo.frame.width) / 2, y: 48)
+        dica.frame.origin = CGPoint(x: (w - dica.frame.width) / 2, y: 20)
+        cartao.addSubview(titulo)
+        cartao.addSubview(dica)
+        aviso = cartao
         super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(escuro)
+        borda.fillColor = nil
+        borda.strokeColor = NSColor.white.cgColor
+        borda.lineWidth = 2
+        layer?.addSublayer(borda)
+        addSubview(aviso)
+        medida.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        medida.textColor = .white
+        medida.drawsBackground = true
+        medida.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.75)
+        medida.isHidden = true
+        addSubview(medida)
     }
     required init?(coder: NSCoder) { nil }
 
     var selecao: NSRect? {
         guard let a = inicio, let b = fim else { return nil }
-        return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+        let r = NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
             .intersection(bounds)
+        return r.width > 0 && r.height > 0 ? r : nil
     }
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
-    override func draw(_ r: NSRect) {
-        NSColor.black.withAlphaComponent(0.4).setFill()
-        bounds.fill()
-        guard let s = selecao, s.width > 0, s.height > 0 else {
-            escrever("Arraste para escolher a área que vai ser gravada", tamanho: 22, peso: .semibold,
-                     meio: CGPoint(x: bounds.midX, y: bounds.midY + 16))
-            escrever("Esc cancela", tamanho: 15, peso: .regular,
-                     meio: CGPoint(x: bounds.midX, y: bounds.midY - 18), alfa: 0.75)
-            return
+    // Sem animação: o furo acompanha o mouse na hora.
+    func atualizar() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let s = selecao
+        escuro.path = caminhoComFuro(bounds, s)
+        if let s = s {
+            borda.path = CGPath(rect: s.insetBy(dx: -1, dy: -1), transform: nil)
+            borda.isHidden = false
+            aviso.isHidden = true
+            // O tamanho em pixels, como vai sair no vídeo (antes de reduzir).
+            medida.stringValue = " \(Int((s.width * escala).rounded())) × \(Int((s.height * escala).rounded())) "
+            medida.sizeToFit()
+            let y = s.minY > 34 ? s.minY - medida.frame.height - 8 : s.maxY + 8
+            medida.frame.origin = CGPoint(x: s.midX - medida.frame.width / 2, y: y)
+            medida.isHidden = false
+        } else {
+            borda.isHidden = true
+            medida.isHidden = true
+            aviso.isHidden = false
         }
-        NSColor.clear.setFill()
-        s.fill(using: .copy)
-        NSColor.white.setStroke()
-        let borda = NSBezierPath(rect: s.insetBy(dx: -1, dy: -1))
-        borda.lineWidth = 2
-        borda.stroke()
-        // O tamanho em pixels, como vai sair no vídeo.
-        let texto = "\(Int((s.width * escala).rounded())) × \(Int((s.height * escala).rounded()))"
-        let y = s.minY > 40 ? s.minY - 22 : s.maxY + 22
-        escrever(texto, tamanho: 14, peso: .semibold, meio: CGPoint(x: s.midX, y: y), fundo: true)
-    }
-
-    func escrever(_ t: String, tamanho: CGFloat, peso: NSFont.Weight, meio: CGPoint, alfa: CGFloat = 1, fundo: Bool = false) {
-        let atributos: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: tamanho, weight: peso),
-            .foregroundColor: NSColor.white.withAlphaComponent(alfa),
-        ]
-        let s = NSAttributedString(string: t, attributes: atributos)
-        let tam = s.size()
-        let origem = CGPoint(x: meio.x - tam.width / 2, y: meio.y - tam.height / 2)
-        if fundo {
-            NSColor.black.withAlphaComponent(0.7).setFill()
-            NSBezierPath(roundedRect: NSRect(origin: origem, size: tam).insetBy(dx: -8, dy: -4), xRadius: 6, yRadius: 6).fill()
-        }
-        s.draw(at: origem)
+        CATransaction.commit()
     }
 
     override func mouseDown(with e: NSEvent) {
         for v in VistaDeSelecao.todas where v !== self {
             v.inicio = nil
             v.fim = nil
-            v.needsDisplay = true
+            v.atualizar()
+            v.aviso.isHidden = true
         }
         inicio = convert(e.locationInWindow, from: nil)
         fim = inicio
-        needsDisplay = true
+        atualizar()
     }
 
     override func mouseDragged(with e: NSEvent) {
         fim = convert(e.locationInWindow, from: nil)
-        needsDisplay = true
+        atualizar()
     }
 
     override func mouseUp(with e: NSEvent) {
@@ -309,7 +358,7 @@ class VistaDeSelecao: NSView {
             // Clique sem arrastar: continua esperando.
             inicio = nil
             fim = nil
-            needsDisplay = true
+            atualizar()
             return
         }
         let w = bounds.width, h = bounds.height
@@ -334,9 +383,9 @@ func selecionar() -> Never {
         let j = JanelaDeSelecao(contentRect: t.frame, styleMask: .borderless, backing: .buffered, defer: false)
         j.isOpaque = false
         j.backgroundColor = .clear
+        j.hasShadow = false
         j.level = .screenSaver
         j.ignoresMouseEvents = false
-        j.acceptsMouseMovedEvents = true
         j.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let v = VistaDeSelecao(frame: NSRect(origin: .zero, size: t.frame.size), indice: i, escala: t.backingScaleFactor)
         VistaDeSelecao.todas.append(v)
