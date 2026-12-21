@@ -61,9 +61,13 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "! Falta o ffmpeg, que faz a gravação. No Ubuntu e no Debian: sudo apt install ffmpeg"
 fi
 if [ "$XDG_SESSION_TYPE" = "wayland" ]; then
-  echo
-  echo "! A sua sessão é Wayland, e esta versão grava em sessões X11 (Xorg). Na tela de login,"
-  echo "  clique no seu nome, depois na engrenagem, e escolha \"Ubuntu em Xorg\" (ou \"GNOME em Xorg\")."
+  # No Wayland a imagem vem do portal pelo PipeWire, e o GStreamer a leva ao ffmpeg.
+  if ! command -v gst-launch-1.0 >/dev/null 2>&1 || ! gst-inspect-1.0 pipewiresrc >/dev/null 2>&1; then
+    echo
+    echo "! A sua sessão é Wayland: para gravar, falta o GStreamer com o plugin do PipeWire."
+    echo "  No Ubuntu e no Debian: sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base"
+    echo "  No Fedora: sudo dnf install gstreamer1 pipewire-gstreamer gstreamer1-plugins-base"
+  fi
 fi
 case "$XDG_CURRENT_DESKTOP" in
   *GNOME*)

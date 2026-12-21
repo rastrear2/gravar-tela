@@ -1,6 +1,6 @@
 // Gravar Tela: grava a tela, com ou sem áudio e com a webcam num círculo no
 // canto, para vídeos explicativos. Roda no Mac (barra de menus), no Windows
-// e no Linux com X11 (bandeja, ao lado do relógio).
+// e no Linux, com X11 ou Wayland (bandeja, ao lado do relógio).
 //
 // Sem argumentos abre o menu. No Terminal:
 //
@@ -26,6 +26,7 @@ import (
 
 func terminal(o Opcoes, mostrar bool, limite time.Duration) {
 	fmt.Println("Preparando a gravação...")
+	contando = func(n int) { fmt.Printf("  começa em %d...\n", n) }
 	g, err := Comecar(o)
 	if err != nil {
 		sair(err.Error())
@@ -104,6 +105,12 @@ func main() {
 		}
 		fmt.Println("ffmpeg:", bin)
 		fmt.Println("vídeos em:", pastaDosVideos())
+		if d := descreverCaptura(); d != "" {
+			// No Wayland a tela é escolhida na janela do sistema, na hora de
+			// gravar: aqui só o que dá para saber sem abri-la.
+			fmt.Print(d)
+			return
+		}
 		for i, m := range listarMonitores() {
 			fmt.Printf("monitor %d: %s, %d×%d\n", i, m.Rotulo(), m.Largura, m.Altura)
 		}

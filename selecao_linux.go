@@ -28,7 +28,7 @@ var (
 // botão direito ou quando não dá para abrir a seleção.
 func selecionarArea() (int, Area, bool) {
 	if sessaoWayland(os.Getenv) {
-		alertar("Gravar Tela", avisoDoWayland)
+		alertar("Gravar Tela", avisoDaAreaNoWayland)
 		return 0, Area{}, false
 	}
 	ms := listarMonitores()

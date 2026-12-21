@@ -1,6 +1,8 @@
 # Prova da versão Linux num Ubuntu de verdade: compila, roda os testes (os de
 # X11 num Xvfb com dois monitores, sem e com compositor), grava 4 s pelo
-# Terminal e confere o vídeo com o ffprobe, monta o .deb e o instala.
+# Terminal e confere o vídeo com o ffprobe, monta o .deb e o instala. O job
+# "wayland" sobe um Sway sem monitor, com o PipeWire e o portal do wlroots,
+# e grava pelo portal (o roteiro é o .github/prova-wayland.sh).
 #
 # Só roda quando alguém pede: Actions › Linux › Run workflow, ou
 #   gh workflow run linux.yml
@@ -142,4 +144,39 @@ jobs:
             /tmp/*.mp4
             /tmp/*.log
             dist/*linux*
+          if-no-files-found: ignore
+
+  wayland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Programas do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg sway swaybg pipewire pipewire-bin wireplumber dbus dbus-bin \
+            xdg-desktop-portal xdg-desktop-portal-wlr \
+            gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base
+          dpkg-query -W sway xdg-desktop-portal xdg-desktop-portal-wlr pipewire wireplumber gstreamer1.0-pipewire ffmpeg
+
+      - name: Compilar
+        run: CGO_ENABLED=0 go build -o gravar-tela .
+
+      - name: Gravar pelo portal num Sway sem monitor
+        run: dbus-run-session -- bash .github/prova-wayland.sh ./gravar-tela
+
+      - name: Guardar os vídeos e os registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gravar-tela-wayland
+          path: |
+            /tmp/wayland*.mp4
+            /tmp/wayland/
           if-no-files-found: ignore

@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Monta o Gravar Tela para Linux, daqui do Mac (ou de um Linux): o programa
 # para amd64 e arm64 (Go puro, sem cgo), um .tar.gz que instala em ~/.local
-# e um .deb, que depende do ffmpeg da distribuição (o ffmpeg não vai junto).
+# e um .deb, que depende do ffmpeg da distribuição (o ffmpeg não vai junto) e
+# recomenda o GStreamer com o plugin do PipeWire e o portal de captura, que
+# são a gravação no Wayland (o X11 não precisa deles).
 #
 # Precisa do ImageMagick (magick, ou convert no 6) para os ícones. O .deb é montado à mão, sem
 # o dpkg-deb: é um arquivo ar com debian-binary, control.tar.gz e
@@ -81,6 +83,7 @@ Architecture: $ARQ
 Maintainer: $MANTENEDOR
 Installed-Size: $(du -sk $R | cut -f1)
 Depends: ffmpeg
+Recommends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, xdg-desktop-portal
 Suggests: zenity, libnotify-bin, xdg-utils, gnome-shell-extension-appindicator
 Section: video
 Priority: optional
@@ -91,7 +94,9 @@ Description: gravador de tela com áudio e webcam, gratuito e de código aberto
  de começar. Fica na bandeja, perto do relógio. Sem limite de tempo, sem
  marca d'água e sem cadastro.
  .
- Esta versão grava em sessões X11 (Xorg); no Wayland, ainda não.
+ Grava em sessões X11 (Xorg) e Wayland. No Wayland, a tela ou a janela é
+ escolhida na janela do próprio sistema (o portal de captura de tela), e a
+ imagem chega pelo PipeWire e pelo GStreamer.
 EOF
   chmod 644 $C/control $C/md5sums
   printf '2.0\n' > $T/deb-$ARQ/debian-binary

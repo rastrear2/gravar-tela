@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -33,9 +34,20 @@ func barraDeMenus() {
 		tela, comArea := 0, false
 		var area *Area // a área escolhida (com comArea), na tela `tela`
 		monitores := monitoresOuPadrao(listarMonitores())
+		// No Wayland, o que gravar é escolhido na janela do próprio sistema
+		// (o portal): os monitores pelo nome e a área livre saem do menu.
+		naWayland := capturaPeloPortal()
 
 		parado := func() { mostrarEstado("⏺ Gravar", corParado, "Gravar Tela: parado") }
 		parado()
+		// A contagem sem janela (Wayland sem o XWayland) pisca o ícone.
+		contando = func(n int) {
+			cor := corGravar
+			if n%2 == 0 {
+				cor = corApagado
+			}
+			mostrarEstado(fmt.Sprintf("⏳ %d", n), cor, fmt.Sprintf("Gravar Tela: começa em %d", n))
+		}
 
 		comSom := systray.AddMenuItem("Gravar com áudio (microfone)", "Grava a tela e o microfone")
 		semSom := systray.AddMenuItem("Gravar sem áudio", "Grava só a tela")
@@ -71,8 +83,24 @@ func barraDeMenus() {
 			itensDaTela[i] = systray.AddMenuItemCheckbox("Tela", "Grava esta tela inteira", false)
 			itensDaTela[i].Hide()
 		}
+		itemPortal := systray.AddMenuItem(tituloDaEscolhaGuardada(), "Abre a janela do sistema para escolher a tela inteira ou uma janela; a escolha fica guardada")
+		if !naWayland {
+			itemPortal.Hide()
+		}
+		escolhaDoPortal := make(chan error)
+		escolhendo := false
 		itemArea := systray.AddMenuItemCheckbox(tituloDaArea(nil, nil), "Abre a seleção: clique numa janela ou arraste um retângulo; só ele entra no vídeo", false)
 		marcarTela := func() {
+			if naWayland {
+				for _, item := range itensDaTela {
+					item.Hide()
+				}
+				itemArea.Uncheck()
+				itemArea.SetTitle("Área da tela: no Wayland, ainda não")
+				itemArea.SetTooltip(avisoDaAreaNoWayland)
+				itemArea.Disable()
+				return
+			}
 			for i, item := range itensDaTela {
 				if i >= len(monitores) {
 					item.Hide()
@@ -122,11 +150,13 @@ func barraDeMenus() {
 		}
 		// Monitor ligado ou desligado com o app aberto: a lista se refaz.
 		novaLista := make(chan []Monitor)
-		go func() {
-			for range time.Tick(4 * time.Second) {
-				novaLista <- monitoresOuPadrao(listarMonitores())
-			}
-		}()
+		if !naWayland {
+			go func() {
+				for range time.Tick(4 * time.Second) {
+					novaLista <- monitoresOuPadrao(listarMonitores())
+				}
+			}()
+		}
 		systray.AddSeparator()
 		pasta := systray.AddMenuItem("Abrir a pasta dos vídeos", pastaDosVideos())
 		fechar := systray.AddMenuItem("Sair", "")
@@ -144,7 +174,10 @@ func barraDeMenus() {
 			for _, item := range itensDaTela {
 				item.Enable()
 			}
-			itemArea.Enable()
+			if !naWayland {
+				itemArea.Enable()
+			}
+			itemPortal.Enable()
 			webcam.Enable()
 			cantoMenu.Enable()
 			contagem.Enable()
@@ -157,7 +190,7 @@ func barraDeMenus() {
 				return
 			}
 			mu.Unlock()
-			for _, item := range append([]*systray.MenuItem{comSom, semSom, itemArea, webcam, cantoMenu, contagem}, itensDaTela...) {
+			for _, item := range append([]*systray.MenuItem{comSom, semSom, itemArea, itemPortal, webcam, cantoMenu, contagem}, itensDaTela...) {
 				item.Disable()
 			}
 			registrar(fmt.Sprintf("gravar: som=%v tela=%d área=%+v", som, tela, area))
@@ -171,9 +204,20 @@ func barraDeMenus() {
 				Comecou:  func() { mostrarEstado("🔴 REC 00:00", corGravar, "Gravando") },
 			})
 			if err != nil {
-				alertar("Gravar Tela: não gravou", err.Error())
+				if errors.Is(err, errCancelado) {
+					registrar("gravar: a escolha da tela foi cancelada")
+				} else {
+					alertar("Gravar Tela: não gravou", err.Error())
+				}
 				ocioso()
+				if naWayland {
+					itemPortal.SetTitle(tituloDaEscolhaGuardada())
+				}
 				return
+			}
+			if naWayland {
+				// O portal devolve um token novo a cada gravação.
+				itemPortal.SetTitle(tituloDaEscolhaGuardada())
 			}
 			mu.Lock()
 			atual = g
@@ -289,8 +333,32 @@ func barraDeMenus() {
 			case i := <-cliqueNaTela:
 				tela, comArea = i, false
 				marcarTela()
+			case <-itemPortal.ClickedCh:
+				if escolhendo {
+					continue
+				}
+				escolhendo = true
+				itemPortal.Disable()
+				comSom.Disable()
+				semSom.Disable()
+				registrar("menu: escolher tela ou janela pelo portal")
+				go func() {
+					titulo, err := escolherPeloPortal()
+					if titulo != "" {
+						itemPortal.SetTitle(titulo)
+					}
+					escolhaDoPortal <- err
+				}()
+			case err := <-escolhaDoPortal:
+				escolhendo = false
+				if err != nil && !errors.Is(err, errCancelado) {
+					alertar("Gravar Tela", err.Error())
+				}
+				itemPortal.Enable()
+				comSom.Enable()
+				semSom.Enable()
 			case <-itemArea.ClickedCh:
-				if selecionando {
+				if naWayland || selecionando {
 					continue
 				}
 				selecionando = true

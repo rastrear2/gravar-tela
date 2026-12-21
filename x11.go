@@ -16,13 +16,10 @@ import (
 	"strings"
 )
 
-// avisoDoWayland é o texto do alerta quando a sessão é Wayland: o x11grab só
-// enxerga as janelas que rodam pelo XWayland, e o resto da tela sai preto.
-const avisoDoWayland = "Esta versão do Gravar Tela grava a tela em sessões X11 (Xorg), e a sua sessão é Wayland. " +
-	"No Wayland o sistema não deixa um programa capturar a tela desse jeito: o vídeo sairia preto.\n\n" +
-	"Para gravar: encerre a sessão e, na tela de login, clique no seu nome e depois na engrenagem no canto " +
-	"de baixo à direita. Escolha \"Ubuntu em Xorg\" (ou \"GNOME em Xorg\") e entre de novo.\n\n" +
-	"A gravação no Wayland vem numa próxima versão."
+// avisoDoWayland é a outra saída quando a gravação no Wayland não dá (falta o
+// portal de captura): gravar numa sessão X11.
+const avisoDoWayland = "Outra saída: encerre a sessão Wayland e, na tela de login, clique no seu nome e depois " +
+	"na engrenagem no canto de baixo à direita. Escolha \"Ubuntu em Xorg\" (ou \"GNOME em Xorg\") e entre de novo."
 
 // sessaoWayland: a sessão gráfica é Wayland? Vale o XDG_SESSION_TYPE; sem ele
 // (aberto de um terminal fora da sessão), o WAYLAND_DISPLAY: a sessão X pura

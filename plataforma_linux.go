@@ -71,12 +71,15 @@ func codificador() []string {
 
 func prepararProcesso(*exec.Cmd) {}
 
-// garantirPermissoes: no X11 não há permissão a pedir, mas a sessão precisa
-// ser X11. No Wayland o vídeo sairia preto, então nem começa.
+// garantirPermissoes: no X11 não há permissão a pedir. No Wayland, quem
+// pergunta é o portal, na hora de gravar; antes, só confere se a ponte do
+// GStreamer está instalada.
 func garantirPermissoes(som, webcam bool) error {
-	if sessaoWayland(os.Getenv) {
-		registrar("sessão Wayland: gravação recusada")
-		return errors.New(avisoDoWayland)
+	if capturaPeloPortal() {
+		if falta := gstreamerQueFalta(); len(falta) > 0 {
+			return errors.New(faltaGstreamer(falta, osRelease()))
+		}
+		return nil
 	}
 	if os.Getenv("DISPLAY") == "" {
 		return errors.New("não achei a tela gráfica (a variável DISPLAY está vazia). Abra o Gravar Tela de dentro da sessão gráfica")
@@ -89,12 +92,19 @@ func dicaDePermissao(string) string {
 		"e se outro programa não está usando a câmera. Os detalhes estão em " + ondeFicaORegistro() + "."
 }
 
+// aparelhos: no Wayland, a tela é a que a pessoa escolher na janela do
+// sistema (o portal), e o número da tela não vale; no X11, o monitor pelo
+// número. A câmera e o microfone são os mesmos nos dois, e são conferidos
+// antes: não adianta perguntar a tela e depois faltar a webcam.
 func aparelhos(bin string, tela int, som, webcam bool) (Aparelhos, error) {
-	ms := listarMonitores()
-	if tela >= len(ms) {
-		return Aparelhos{}, fmt.Errorf("não achei a tela %d (o monitor está ligado?)", tela+1)
+	var ap Aparelhos
+	if !capturaPeloPortal() {
+		ms := listarMonitores()
+		if tela >= len(ms) {
+			return Aparelhos{}, fmt.Errorf("não achei a tela %d (o monitor está ligado?)", tela+1)
+		}
+		ap.Telas = []EntradaDeTela{{Args: argsDoX11grab(os.Getenv("DISPLAY"), ms[tela])}}
 	}
-	ap := Aparelhos{Telas: []EntradaDeTela{{Args: argsDoX11grab(os.Getenv("DISPLAY"), ms[tela])}}}
 	if webcam {
 		camera := escolherCamera(camerasDoSistema())
 		if camera == "" {
@@ -108,6 +118,13 @@ func aparelhos(bin string, tela int, som, webcam bool) (Aparelhos, error) {
 			return ap, errors.New("não achei nenhum microfone")
 		}
 		ap.Microfone = argsDoMicrofonePulse()
+	}
+	if capturaPeloPortal() {
+		fonte, err := prepararWayland()
+		if err != nil {
+			return ap, err
+		}
+		ap.Telas = []EntradaDeTela{{Fonte: fonte}}
 	}
 	return ap, nil
 }
@@ -144,6 +161,15 @@ func rodarSemEsperar(nome string, args ...string) {
 func avisar(titulo, texto string) {
 	if existe("notify-send") {
 		rodarSemEsperar("notify-send", "--app-name=Gravar Tela", "--icon=gravar-tela", titulo, texto)
+	}
+}
+
+// avisarDePassagem: a notificação que some sozinha e não fica guardada na
+// lista do sistema (a dica "transient").
+func avisarDePassagem(titulo, texto string, segundos int) {
+	if existe("notify-send") {
+		rodarSemEsperar("notify-send", "--app-name=Gravar Tela", "--icon=gravar-tela", "--hint=int:transient:1",
+			fmt.Sprintf("--expire-time=%d", max(1000, segundos*1000-500)), titulo, texto)
 	}
 }
 

@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -64,6 +66,10 @@ type Gravacao struct {
 	Arquivo string
 	Inicio  time.Time
 	ComSom  bool
+	// fonte: o programa que entrega a imagem (Wayland); nil no resto.
+	fonte    Fonte
+	parando  atomic.Bool
+	encerrar sync.Once
 }
 
 // Aparelhos é o que a plataforma achou para gravar: a entrada da tela (com
@@ -86,7 +92,28 @@ type EntradaDeTela struct {
 	Antes string
 	// A tela e o microfone numa entrada só (no Mac); vazio quando não dá.
 	ArgsComMicrofone []string
+	// Fonte: a imagem vem de outro programa por um cano, e não da captura do
+	// próprio ffmpeg (no Linux com Wayland, o GStreamer lendo o PipeWire do
+	// portal). Com ela, Args fica vazio: quem diz como ler o cano é a Fonte.
+	Fonte Fonte
 }
+
+// Fonte é um programa que entrega a imagem da tela ao ffmpeg por um cano.
+type Fonte interface {
+	// Abrir liga o programa e volta o cano, que o ffmpeg recebe como fd 3, e
+	// os argumentos da entrada do ffmpeg que o leem (pipe:3).
+	Abrir(fps, largura int) (*os.File, []string, error)
+	// Parou fecha quando o programa termina; Erro diz por quê.
+	Parou() <-chan struct{}
+	Erro() error
+	// Fechar encerra o programa e o que ele segura (a sessão do portal).
+	// Vem depois do ffmpeg, que precisa fechar o MP4 antes.
+	Fechar()
+}
+
+// contando: quando a contagem não tem janela (Wayland sem o XWayland), cada
+// segundo dela passa por aqui. O menu mostra no ícone; o Terminal escreve.
+var contando func(restam int)
 
 func pastaDosVideos() string {
 	p := pastaPadraoDosVideos()
@@ -163,9 +190,20 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	// tela. Microfone numa entrada separada só quando o sistema não junta.
 	juntoDaCamera := o.Som && o.Webcam && len(ap.CameraComMicrofone) > 0
 	juntoDaTela := o.Som && !o.Webcam && len(tela.ArgsComMicrofone) > 0
-	if juntoDaTela {
+	var cano *os.File
+	switch {
+	case tela.Fonte != nil:
+		r, entrada, err := tela.Fonte.Abrir(o.FPS, o.Largura)
+		if err != nil {
+			tela.Fonte.Fechar()
+			return nil, err
+		}
+		cano = r
+		defer cano.Close() // o ffmpeg fica com a cópia dele
+		args = append(args, entrada...)
+	case juntoDaTela:
 		args = append(args, tela.ArgsComMicrofone...)
-	} else {
+	default:
 		args = append(args, tela.Args...)
 	}
 	proxima := 1
@@ -258,20 +296,55 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 
 	cmd := exec.Command(bin, args...)
 	prepararProcesso(cmd)
+	if cano != nil {
+		cmd.ExtraFiles = []*os.File{cano} // fd 3: pipe:3
+	}
 	stdin, _ := cmd.StdinPipe()
 	var erros strings.Builder
 	cmd.Stderr = &erros
 	if err := cmd.Start(); err != nil {
+		if tela.Fonte != nil {
+			tela.Fonte.Fechar()
+		}
 		return nil, fmt.Errorf("não consegui iniciar o ffmpeg: %w", err)
 	}
-	g := &Gravacao{cmd: cmd, stdin: stdin, fim: make(chan error, 1), Arquivo: saida, ComSom: o.Som, Inicio: time.Now()}
+	g := &Gravacao{cmd: cmd, stdin: stdin, fim: make(chan error, 1), Arquivo: saida, ComSom: o.Som, Inicio: time.Now(), fonte: tela.Fonte}
+	acabou := make(chan struct{})
 	go func() {
 		err := cmd.Wait()
+		close(acabou)
 		if err != nil && erros.Len() > 0 {
 			err = fmt.Errorf("%w: %s", err, ultimaLinha(erros.String()))
 		}
+		if f := g.fonte; f != nil {
+			// A fonte caiu antes de alguém pedir para parar: o motivo é dela,
+			// e não o fim do cano que o ffmpeg viu.
+			select {
+			case <-f.Parou():
+				if !g.parando.Load() {
+					err = f.Erro()
+				}
+			default:
+			}
+			// O ffmpeg já fechou o MP4: agora a fonte pode ir.
+			f.Fechar()
+		}
+		if err == nil && !g.parando.Load() {
+			err = errors.New("o ffmpeg parou sem ninguém pedir")
+		}
 		g.fim <- err
 	}()
+	if f := g.fonte; f != nil {
+		// A fonte caiu no meio: "q" no ffmpeg, para o MP4 fechar com o que já
+		// foi gravado (com o microfone, ele não pararia sozinho).
+		go func() {
+			select {
+			case <-f.Parou():
+				g.pedirParada()
+			case <-acabou:
+			}
+		}()
+	}
 	select {
 	case err := <-g.fim:
 		os.Remove(saida)
@@ -282,11 +355,24 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	return g, nil
 }
 
+// pedirParada: "q" no ffmpeg, uma vez só.
+func (g *Gravacao) pedirParada() {
+	g.encerrar.Do(func() {
+		io.WriteString(g.stdin, "q")
+		g.stdin.Close()
+	})
+}
+
 // Parar fecha o MP4 direito: "q" no ffmpeg. Matar o processo deixaria o
 // arquivo sem o índice, e ele não abriria.
+//
+// Com uma Fonte (Wayland), a ordem é: o ffmpeg primeiro, que para de ler o
+// cano e fecha o MP4; depois o GStreamer; por último a sessão do portal.
+// Parar o GStreamer antes deixaria o ffmpeg esperando o microfone, que não
+// acaba.
 func (g *Gravacao) Parar() error {
-	io.WriteString(g.stdin, "q")
-	g.stdin.Close()
+	g.parando.Store(true)
+	g.pedirParada()
 	select {
 	case <-g.fim:
 	case <-time.After(20 * time.Second):

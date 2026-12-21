@@ -10,17 +10,27 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"time"
 )
 
 const escurecer = 0.32 // quanto a tela escurece atrás do painel
 
 // mostrarContagem mostra o 3, 2, 1 e só volta quando as janelas sumiram.
-// Com a área, o painel fica no meio dela.
+// Com a área, o painel fica no meio dela. No Wayland, a janela vai pelo
+// XWayland (o Mutter e o KWin a põem por cima de tudo); sem ele, a contagem
+// fica no ícone e numa notificação.
 func mostrarContagem(segundos, tela int, area *Area) {
+	if capturaPeloPortal() && os.Getenv("DISPLAY") == "" {
+		contarSemJanela(segundos)
+		return
+	}
 	s, err := abrirX()
 	if err != nil {
 		registrar(fmt.Sprintf("contagem: sem o X (%v)", err))
+		if capturaPeloPortal() {
+			contarSemJanela(segundos)
+		}
 		return
 	}
 	defer s.fechar()
@@ -122,5 +132,18 @@ func animar(s *sessaoX, segundos int, quadro func(quadroDaContagem, float64), mo
 		s.X.Sync()
 		s.descartarEventos("contagem")
 		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+// contarSemJanela: o 3, 2, 1 sem janela. A notificação é passageira (não
+// fica na lista do sistema) e sai no começo, para já ter sumido quando a
+// gravação começar.
+func contarSemJanela(segundos int) {
+	avisarDePassagem("Gravar Tela", fmt.Sprintf("A gravação começa em %d s", segundos), segundos)
+	for n := segundos; n > 0; n-- {
+		if contando != nil {
+			contando(n)
+		}
+		time.Sleep(time.Second)
 	}
 }
