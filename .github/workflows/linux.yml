@@ -1,0 +1,135 @@
+# Prova da versão Linux num Ubuntu de verdade: compila, roda os testes (os de
+# X11 num Xvfb com dois monitores, sem e com compositor), grava 4 s pelo
+# Terminal e confere o vídeo com o ffprobe, monta o .deb e o instala.
+#
+# Só roda quando alguém pede: Actions › Linux › Run workflow, ou
+#   gh workflow run linux.yml
+name: Linux
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DISPLAY: ":99"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Programas do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg xvfb x11-utils x11-xserver-utils openbox picom \
+            imagemagick zsh desktop-file-utils
+
+      - name: Compilar, go vet e testes sem tela
+        run: |
+          CGO_ENABLED=0 go build -o gravar-tela .
+          go vet ./...
+          env -u DISPLAY go test -count=1 ./...
+
+      - name: Xvfb com dois monitores e o Openbox
+        run: |
+          nohup Xvfb :99 -screen 0 3840x1080x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
+          for i in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep 0.2; done
+          xdpyinfo | grep -E "dimensions|depth of root"
+          if xrandr --setmonitor ESQUERDA 1920/508x1080/286+0+0 screen && \
+             xrandr --setmonitor DIREITA 1920/508x1080/286+1920+0 none; then
+            echo "GRAVAR_TELA_MONITORES=2" >> "$GITHUB_ENV"
+          else
+            echo "::warning::o Xvfb não aceitou os dois monitores; segue com um"
+          fi
+          xrandr --listmonitors
+          xsetroot -solid "#3366cc"
+          nohup openbox > /tmp/openbox.log 2>&1 &
+          sleep 1
+
+      - name: Testes com tela, sem compositor
+        run: go test -count=1 -v -run X11 ./...
+
+      - name: Testes com tela, com compositor (picom)
+        run: |
+          nohup picom --backend xrender > /tmp/picom.log 2>&1 &
+          sleep 2
+          GRAVAR_TELA_COMPOSITOR=1 go test -count=1 -v -run 'X11Contagem|X11Selecao' ./...
+          pkill picom || true
+          sleep 1
+
+      - name: Listar
+        run: |
+          ./gravar-tela -listar | tee /tmp/listar.txt
+          grep -q "^monitor 0: .*(principal)" /tmp/listar.txt
+          if [ "$GRAVAR_TELA_MONITORES" = 2 ]; then grep -q "^monitor 1: " /tmp/listar.txt; fi
+
+      - name: Gravar 4 s pelo Terminal e conferir o vídeo
+        run: |
+          confere() {
+            ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -show_entries format=duration -of default=nw=1 "$1" | tee /tmp/probe.txt
+            grep -q "codec_type=video" /tmp/probe.txt
+            duracao=$(sed -n 's/^duration=//p' /tmp/probe.txt)
+            awk -v d="$duracao" 'BEGIN { exit !(d > 2) }' || { echo "::error::$1 tem só $duracao s"; exit 1; }
+            # A cor do fundo (#3366cc) tem de estar no vídeo: não pode sair preto.
+            cor=$(ffmpeg -v error -ss 2 -i "$1" -frames:v 1 -vf scale=1:1 -f rawvideo -pix_fmt rgb24 - | od -An -tu1)
+            echo "cor média: $cor"
+            set -- $cor
+            [ "$3" -gt 120 ] || { echo "::error::o vídeo saiu escuro"; exit 1; }
+          }
+          ./gravar-tela -terminal -duracao 4s -contagem 1 -mostrar=false -saida /tmp/principal.mp4 < /dev/null
+          confere /tmp/principal.mp4
+          if [ "$GRAVAR_TELA_MONITORES" = 2 ]; then
+            ./gravar-tela -terminal -tela 1 -duracao 4s -mostrar=false -saida /tmp/segundo.mp4 < /dev/null
+            confere /tmp/segundo.mp4
+          fi
+
+      - name: Montar os pacotes e instalar o .deb
+        env:
+          MANTENEDOR: "Gravar Tela <gravar-tela@users.noreply.github.com>"
+        run: |
+          ./empacotar-linux.sh
+          dpkg-deb --info dist/Gravar-Tela-*-linux-amd64.deb
+          sudo apt-get install -y ./dist/Gravar-Tela-*-linux-amd64.deb
+          dpkg -s gravar-tela | grep -q "Status: install ok installed"
+          test -x /usr/bin/gravar-tela
+          test -f /usr/share/applications/gravar-tela.desktop
+          test -f /usr/share/icons/hicolor/48x48/apps/gravar-tela.png
+          test -f /usr/share/icons/hicolor/scalable/apps/gravar-tela.svg
+          desktop-file-validate /usr/share/applications/gravar-tela.desktop
+          /usr/bin/gravar-tela -listar
+          sudo apt-get remove -y gravar-tela
+          test ! -e /usr/bin/gravar-tela
+
+      - name: Instalar pelo .tar.gz (em ~/.local)
+        run: |
+          casa=$(mktemp -d)
+          tar -xzf dist/Gravar-Tela-*-linux-amd64.tar.gz -C "$casa"
+          HOME="$casa" "$casa"/gravar-tela-*/instalar.sh
+          test -x "$casa/.local/bin/gravar-tela"
+          grep -q "^Exec=$casa/.local/bin/gravar-tela$" "$casa/.local/share/applications/gravar-tela.desktop"
+          test -f "$casa/.local/share/icons/hicolor/256x256/apps/gravar-tela.png"
+          HOME="$casa" "$casa"/gravar-tela-*/instalar.sh --remover
+          test ! -e "$casa/.local/bin/gravar-tela"
+
+      - name: Juntar os registros
+        if: always()
+        run: cp ~/.local/state/gravar-tela/gravar-tela.log /tmp/gravar-tela.log || true
+
+      - name: Guardar os vídeos, os pacotes e os registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gravar-tela-linux
+          path: |
+            /tmp/*.mp4
+            /tmp/*.log
+            dist/*linux*
+          if-no-files-found: ignore

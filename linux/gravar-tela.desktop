@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Gravar Tela
+GenericName=Gravador de tela
+GenericName[en]=Screen recorder
+Comment=Grava a tela, com ou sem áudio, e a webcam num círculo no canto
+Comment[en]=Record the screen, with or without audio, and the webcam in a circle
+Exec=gravar-tela
+Icon=gravar-tela
+Terminal=false
+Categories=AudioVideo;Recorder;
+Keywords=gravar;tela;gravador;vídeo;webcam;screencast;screen;recorder;
+StartupNotify=false
