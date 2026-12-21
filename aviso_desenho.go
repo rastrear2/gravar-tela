@@ -19,7 +19,7 @@ func desenharAviso(escala float64) *image.NRGBA {
 			}
 		}
 	}
-	escreverNoMeio(img, fonteForte, 24*escala, "Arraste para escolher a área que vai ser gravada", float64(w)/2, float64(h)*0.38, [4]float64{255, 255, 255, 1})
+	escreverNoMeio(img, fonteForte, 24*escala, "Clique numa janela ou arraste para escolher a área", float64(w)/2, float64(h)*0.38, [4]float64{255, 255, 255, 1})
 	escreverNoMeio(img, fonteMeia, 16*escala, "Esc ou o botão direito cancelam", float64(w)/2, float64(h)*0.72, [4]float64{255, 255, 255, 0.75})
 	return img
 }

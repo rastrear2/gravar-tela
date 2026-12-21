@@ -248,6 +248,48 @@ func rotulo(_ t: String, tamanho: CGFloat, peso: NSFont.Weight, alfa: CGFloat = 
 
 // ==== Seleção de área ====
 
+// As janelas abertas, da da frente para a de trás, em coordenadas do AppKit
+// (origem embaixo à esquerda da tela principal). Lidas antes de a seleção
+// abrir: as janelas dela mesma ficam de fora. O tamanho e a posição não
+// precisam de permissão nenhuma (o nome precisaria, e não é usado).
+func janelasAbertas() -> [NSRect] {
+    guard let lista = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return []
+    }
+    let alturaDaPrincipal = NSScreen.screens.first?.frame.maxY ?? 0
+    let eu = getpid()
+    var achadas: [(quadro: NSRect, app: Int32)] = []
+    for j in lista {
+        // Camada 0 são as janelas comuns; Dock, barra de menus e avisos ficam acima.
+        guard (j[kCGWindowLayer as String] as? Int) == 0,
+              let app = j[kCGWindowOwnerPID as String] as? Int32, app != eu,
+              ((j[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
+              let b = j[kCGWindowBounds as String] as? NSDictionary,
+              let q = CGRect(dictionaryRepresentation: b),
+              q.width >= 80, q.height >= 60 else { continue }
+        achadas.append((NSRect(x: q.minX, y: alturaDaPrincipal - q.maxY, width: q.width, height: q.height), app))
+    }
+    // Janela inteira dentro de outra do mesmo app é peça dela (o Chrome põe
+    // janelas invisíveis por cima da barra de abas): vale a de fora.
+    return achadas.filter { j in
+        !achadas.contains { o in o.app == j.app && o.quadro != j.quadro && o.quadro.contains(j.quadro) }
+    }.map { $0.quadro }
+}
+
+var janelasAchadas: [NSRect] = []
+
+// oQueFicaSob: a janela da frente sob o ponto (coordenadas do AppKit); fora
+// de qualquer janela, a tela inteira.
+func oQueFicaSob(_ p: NSPoint) -> (NSRect, Bool)? {
+    if let j = janelasAchadas.first(where: { NSMouseInRect(p, $0, false) }) {
+        return (j, true)
+    }
+    if let t = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }) {
+        return (t.frame, false)
+    }
+    return nil
+}
+
 // A janela sem borda só recebe o teclado (o Esc) se disser que pode.
 class JanelaDeSelecao: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -259,6 +301,10 @@ class VistaDeSelecao: NSView {
     let escala: CGFloat
     var inicio: NSPoint?
     var fim: NSPoint?
+    // O que está sob o mouse (janela ou a tela toda), já em coordenadas desta
+    // vista e cortado nela; vale o clique sem arrastar.
+    var destaque: NSRect?
+    var destaqueEJanela = false
     let escuro: CAShapeLayer
     let borda = CAShapeLayer()
     let aviso: NSView
@@ -270,11 +316,12 @@ class VistaDeSelecao: NSView {
         self.escala = escala
         escuro = camadaEscura(NSRect(origin: .zero, size: frame.size), furo: nil, alfa: 0.45)
         // O aviso no meio: um cartão escuro com duas linhas.
-        let titulo = rotulo("Arraste para escolher a área que vai ser gravada", tamanho: 22, peso: .semibold)
+        let titulo = rotulo("Clique numa janela ou arraste para escolher a área", tamanho: 22, peso: .semibold)
         let dica = rotulo("Esc ou o botão direito cancelam", tamanho: 15, peso: .regular, alfa: 0.75)
         let w = max(titulo.frame.width, dica.frame.width) + 56
         let h: CGFloat = 96
-        let cartao = NSView(frame: NSRect(x: (frame.width - w) / 2, y: (frame.height - h) / 2, width: w, height: h))
+        // No alto da tela, para não cobrir a janela destacada.
+        let cartao = NSView(frame: NSRect(x: (frame.width - w) / 2, y: frame.height * 0.86 - h, width: w, height: h))
         cartao.wantsLayer = true
         cartao.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.85).cgColor
         cartao.layer?.cornerRadius = 18
@@ -311,27 +358,62 @@ class VistaDeSelecao: NSView {
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    // destacar: põe o destaque em todas as telas (só a do mouse fica com ele).
+    static func destacar(_ global: NSPoint) {
+        let achado = oQueFicaSob(global)
+        for v in todas {
+            v.destaque = nil
+            if let (r, janela) = achado, let w = v.window {
+                let local = r.intersection(w.frame).offsetBy(dx: -w.frame.minX, dy: -w.frame.minY)
+                if local.width > 0, local.height > 0, NSMouseInRect(global, w.frame, false) {
+                    v.destaque = local
+                    v.destaqueEJanela = janela
+                }
+            }
+            v.atualizar()
+        }
+    }
+
+    override func mouseMoved(with e: NSEvent) {
+        if inicio == nil { VistaDeSelecao.destacar(NSEvent.mouseLocation) }
+    }
+
     // Sem animação: o furo acompanha o mouse na hora.
     func atualizar() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let s = selecao
+        let arrastando = selecao != nil
+        let s = selecao ?? destaque
         escuro.path = caminhoComFuro(bounds, s)
         if let s = s {
-            borda.path = CGPath(rect: s.insetBy(dx: -1, dy: -1), transform: nil)
+            borda.path = CGPath(rect: s.insetBy(dx: -1.5, dy: -1.5), transform: nil)
+            // O destaque é azul; a área arrastada, branca.
+            borda.strokeColor = arrastando ? NSColor.white.cgColor : NSColor.systemBlue.cgColor
+            borda.lineWidth = arrastando ? 2 : 3
             borda.isHidden = false
-            aviso.isHidden = true
             // O tamanho em pixels, como vai sair no vídeo (antes de reduzir).
-            medida.stringValue = " \(Int((s.width * escala).rounded())) × \(Int((s.height * escala).rounded())) "
+            var texto = "\(Int((s.width * escala).rounded())) × \(Int((s.height * escala).rounded()))"
+            if !arrastando {
+                texto += destaqueEJanela ? " · clique para gravar esta janela" : " · clique para gravar a tela inteira"
+            }
+            medida.stringValue = " \(texto) "
             medida.sizeToFit()
-            let y = s.minY > 34 ? s.minY - medida.frame.height - 8 : s.maxY + 8
-            medida.frame.origin = CGPoint(x: s.midX - medida.frame.width / 2, y: y)
+            var y = s.minY > 34 ? s.minY - medida.frame.height - 8 : s.maxY + 8
+            if y + medida.frame.height > bounds.maxY { y = s.maxY - medida.frame.height - 8 }
+            let x = min(max(s.midX - medida.frame.width / 2, 8), bounds.maxX - medida.frame.width - 8)
+            medida.frame.origin = CGPoint(x: x, y: y)
             medida.isHidden = false
         } else {
             borda.isHidden = true
             medida.isHidden = true
-            aviso.isHidden = false
         }
+        aviso.isHidden = arrastando
         CATransaction.commit()
     }
 
@@ -354,8 +436,12 @@ class VistaDeSelecao: NSView {
 
     override func mouseUp(with e: NSEvent) {
         fim = convert(e.locationInWindow, from: nil)
-        guard let s = selecao, s.width >= 24, s.height >= 24 else {
-            // Clique sem arrastar: continua esperando.
+        var escolhida = selecao
+        if escolhida == nil || escolhida!.width < 24 || escolhida!.height < 24 {
+            // Clique sem arrastar: vale a janela (ou a tela) destacada.
+            escolhida = destaque
+        }
+        guard let s = escolhida, s.width >= 24, s.height >= 24 else {
             inicio = nil
             fim = nil
             atualizar()
@@ -376,6 +462,7 @@ class VistaDeSelecao: NSView {
 }
 
 func selecionar() -> Never {
+    janelasAchadas = janelasAbertas()
     let ids = idsDasTelas()
     var janelas: [NSWindow] = []
     for t in NSScreen.screens {
@@ -386,6 +473,7 @@ func selecionar() -> Never {
         j.hasShadow = false
         j.level = .screenSaver
         j.ignoresMouseEvents = false
+        j.acceptsMouseMovedEvents = true
         j.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let v = VistaDeSelecao(frame: NSRect(origin: .zero, size: t.frame.size), indice: i, escala: t.backingScaleFactor)
         VistaDeSelecao.todas.append(v)
@@ -401,6 +489,7 @@ func selecionar() -> Never {
     chave.makeKeyAndOrderFront(nil)
     chave.makeFirstResponder(chave.contentView)
     NSCursor.crosshair.set()
+    VistaDeSelecao.destacar(mouse)
     app.run()
     exit(1)
 }
