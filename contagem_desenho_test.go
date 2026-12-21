@@ -40,3 +40,15 @@ func salvarPNG(t *testing.T, caminho string, img image.Image) {
 	defer f.Close()
 	png.Encode(f, img)
 }
+
+func TestAvisoDaSelecao(t *testing.T) {
+	img := desenharAviso(1.5)
+	if img.Rect.Dx() != 1020 || img.Rect.Dy() != 165 {
+		t.Fatalf("tamanho %v", img.Rect)
+	}
+	if pasta := os.Getenv("PROVA_DA_CONTAGEM"); pasta != "" {
+		f, _ := os.Create(filepath.Join(pasta, "aviso-selecao.png"))
+		png.Encode(f, img)
+		f.Close()
+	}
+}

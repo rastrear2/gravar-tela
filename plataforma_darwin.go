@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const temTituloNaBarra = true // no Mac o texto aparece ao lado do ícone
@@ -90,13 +91,13 @@ func aparelhos(bin string, tela int, som, webcam bool) (Aparelhos, error) {
 		}},
 		Camera:             entradaDaCamera(camera + ":none"),
 		CameraComMicrofone: entradaDaCamera(camera + ":" + audio),
-		Microfone:          []string{"-thread_queue_size", "1024", "-f", "avfoundation", "-i", ":" + audio},
+		Microfone:          []string{"-f", "avfoundation", "-i", ":" + audio},
 	}, nil
 }
 
 func entradaDaTela(i string) []string {
 	return []string{
-		"-thread_queue_size", "1024", "-f", "avfoundation",
+		"-f", "avfoundation",
 		"-capture_cursor", "1", "-capture_mouse_clicks", "1",
 		"-framerate", "30", "-pixel_format", "nv12", "-i", i,
 	}
@@ -104,24 +105,56 @@ func entradaDaTela(i string) []string {
 
 func entradaDaCamera(i string) []string {
 	return []string{
-		"-thread_queue_size", "1024", "-f", "avfoundation",
+		"-f", "avfoundation",
 		"-framerate", "30", "-video_size", "1280x720", "-pixel_format", "nv12", "-i", i,
 	}
-}
-
-func quantasTelas() int {
-	bin, err := ffmpeg()
-	if err != nil {
-		return 1
-	}
-	return strings.Count(listarAparelhos(bin, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""), "Capture screen")
 }
 
 func avisar(titulo, texto string) {
 	exec.Command("osascript", "-e", fmt.Sprintf("display notification %q with title %q", texto, titulo)).Run()
 }
 
-func alertar(titulo, texto string) { avisar(titulo, texto) }
+// alertar: erro é janela na tela, não notificação. A notificação do
+// osascript muitas vezes nem aparece, e a pessoa ficava achando que o
+// clique não tinha feito nada (21/12/2026). O texto também vai para
+// ~/Library/Logs/Gravar Tela.log, para dar para investigar depois.
+func alertar(titulo, texto string) {
+	registrar(titulo + ": " + texto)
+	botoes, padrao := `{"OK"}`, `"OK"`
+	permissao := strings.Contains(texto, "Privacidade")
+	if permissao {
+		botoes = `{"Abrir Ajustes", "OK"}`
+	}
+	script := fmt.Sprintf("display alert %q message %q as critical buttons %s default button %s", titulo, texto, botoes, padrao)
+	out, _ := exec.Command("osascript", "-e", script).Output()
+	if permissao && strings.Contains(string(out), "Abrir Ajustes") {
+		painel := "Privacy_ScreenCapture"
+		switch {
+		case strings.Contains(texto, "› Microfone"):
+			painel = "Privacy_Microphone"
+		case strings.Contains(texto, "› Câmera"):
+			painel = "Privacy_Camera"
+		}
+		exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?"+painel).Run()
+	}
+}
+
+func ondeFicaORegistro() string { return "~/Library/Logs/Gravar Tela.log" }
+
+func registrar(linha string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	pasta := filepath.Join(home, "Library", "Logs")
+	os.MkdirAll(pasta, 0o755)
+	f, err := os.OpenFile(filepath.Join(pasta, "Gravar Tela.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), linha)
+}
 
 func mostrarArquivo(caminho string) { exec.Command("open", "-R", caminho).Run() }
 
@@ -131,16 +164,49 @@ func abrirPasta(caminho string) { exec.Command("open", caminho).Run() }
 // porque a janela por cima de tudo, de vidro e com animação, é coisa do
 // AppKit. Dentro do app ele fica em Contents/Resources; sem ele, grava sem a
 // contagem.
-func mostrarContagem(segundos, tela int) {
-	var locais []string
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		locais = append(locais, filepath.Join(dir, "..", "Resources", "contagem"), filepath.Join(dir, "contagem-mac"))
+func mostrarContagem(segundos, tela int, area *Area) {
+	ajudante := ajudanteDoMac()
+	if ajudante == "" {
+		return
 	}
-	for _, l := range locais {
+	args := []string{fmt.Sprint(segundos), fmt.Sprint(tela)}
+	if area != nil {
+		args = append(args, fmt.Sprintf("%.5f", area.X), fmt.Sprintf("%.5f", area.Y), fmt.Sprintf("%.5f", area.L), fmt.Sprintf("%.5f", area.A))
+	}
+	exec.Command(ajudante, args...).Run()
+}
+
+// selecionarArea cobre as telas para a pessoa arrastar o retângulo. Volta
+// ok=false no Esc (ou sem o ajudante).
+func selecionarArea() (int, Area, bool) {
+	ajudante := ajudanteDoMac()
+	if ajudante == "" {
+		return 0, Area{}, false
+	}
+	out, err := exec.Command(ajudante, "selecionar").Output()
+	if err != nil {
+		return 0, Area{}, false
+	}
+	var tela int
+	var a Area
+	if n, _ := fmt.Sscan(string(out), &tela, &a.X, &a.Y, &a.L, &a.A); n != 5 || !areaValida(a) {
+		return 0, Area{}, false
+	}
+	return tela, a, true
+}
+
+// ajudanteDoMac: o programinha da contagem e da seleção. Dentro do app fica
+// em Contents/Resources; instalado à mão, ao lado do executável.
+func ajudanteDoMac() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, l := range []string{filepath.Join(dir, "..", "Resources", "contagem"), filepath.Join(dir, "contagem-mac")} {
 		if _, err := os.Stat(l); err == nil {
-			exec.Command(l, fmt.Sprint(segundos), fmt.Sprint(tela)).Run()
-			return
+			return l
 		}
 	}
+	return ""
 }

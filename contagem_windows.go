@@ -6,8 +6,10 @@ package main
 // entregue ao Windows com a transparência por pixel (UpdateLayeredWindow).
 
 import (
+	"fmt"
 	"math"
 	"runtime"
+	"sort"
 	"sync"
 	"syscall"
 	"time"
@@ -36,6 +38,7 @@ var (
 	pGetMonitorInfo             = u32.NewProc("GetMonitorInfoW")
 	pSetThreadDpiAwareness      = u32.NewProc("SetThreadDpiAwarenessContext")
 	pGetDpiForMonitor           = shc.NewProc("GetDpiForMonitor")
+	pMonitorFromPoint           = u32.NewProc("MonitorFromPoint")
 	pCreateCompatibleDC         = g32.NewProc("CreateCompatibleDC")
 	pCreateDIBSection           = g32.NewProc("CreateDIBSection")
 	pSelectObject               = g32.NewProc("SelectObject")
@@ -137,6 +140,7 @@ type monitorAchado struct {
 // listarMonitor é criado uma vez só: o Windows limita quantos callbacks um
 // programa pode criar.
 var (
+	monitoresMu   sync.Mutex
 	monitores     []monitorAchado
 	listarMonitor = syscall.NewCallback(func(h, hdc, r, l uintptr) uintptr {
 		var mi infoDoMonitor
@@ -147,37 +151,70 @@ var (
 	})
 )
 
-// monitorDaTela: o retângulo (em pixels) e a escala do monitor que vai ser
-// gravado: o principal para a tela 0, o primeiro outro para a tela 1.
-func monitorDaTela(tela int) (retangulo, float64) {
+// listarMonitores: os monitores em pixels de verdade, o principal primeiro e
+// os outros da esquerda para a direita (a mesma ordem do menu).
+func listarMonitores() []Monitor {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if pSetThreadDpiAwareness.Find() == nil {
+		antes, _, _ := pSetThreadDpiAwareness.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
+		defer pSetThreadDpiAwareness.Call(antes)
+	}
+	monitoresMu.Lock()
 	monitores = monitores[:0]
 	pEnumDisplayMonitors.Call(0, 0, listarMonitor, 0)
-	escolhido := -1
-	for i, m := range monitores {
-		primario := m.mi.Marcas&monitorPrimario != 0
-		if (tela == 0 && primario) || (tela != 0 && !primario) {
-			escolhido = i
-			break
+	achados := append([]monitorAchado(nil), monitores...)
+	monitoresMu.Unlock()
+	sort.SliceStable(achados, func(i, j int) bool {
+		pi, pj := achados[i].mi.Marcas&monitorPrimario != 0, achados[j].mi.Marcas&monitorPrimario != 0
+		if pi != pj {
+			return pi
 		}
-	}
-	if escolhido < 0 {
-		for i, m := range monitores {
-			if m.mi.Marcas&monitorPrimario != 0 {
-				escolhido = i
-			}
+		if achados[i].mi.Monitor.Esq != achados[j].mi.Monitor.Esq {
+			return achados[i].mi.Monitor.Esq < achados[j].mi.Monitor.Esq
 		}
+		return achados[i].mi.Monitor.Cima < achados[j].mi.Monitor.Cima
+	})
+	ms := make([]Monitor, 0, len(achados))
+	for i, a := range achados {
+		r := a.mi.Monitor
+		w, h := int(r.Dir-r.Esq), int(r.Baixo-r.Cima)
+		ms = append(ms, Monitor{
+			Nome:    fmt.Sprintf("Monitor %d · %d×%d", i+1, w, h),
+			Largura: w, Altura: h, Esquerda: int(r.Esq), Topo: int(r.Cima),
+			Principal: a.mi.Marcas&monitorPrimario != 0,
+			ID:        uint32(r.Esq)*7919 + uint32(r.Cima),
+		})
 	}
-	if escolhido < 0 {
+	return ms
+}
+
+// escalaDoMonitor: 1 = 96 dpi. Chamada com o fio já em pixels de verdade.
+func escalaDoMonitor(m Monitor) float64 {
+	if pGetDpiForMonitor.Find() != nil {
+		return 1
+	}
+	cx, cy := int32(m.Esquerda+m.Largura/2), int32(m.Topo+m.Altura/2)
+	h, _, _ := pMonitorFromPoint.Call(uintptr(uint32(cx))|uintptr(uint32(cy))<<32, 2) // MONITOR_DEFAULTTONEAREST
+	var dx, dy uint32
+	if r, _, _ := pGetDpiForMonitor.Call(h, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dx > 0 {
+		return float64(dx) / 96
+	}
+	return 1
+}
+
+// monitorDaTela: o retângulo (em pixels) e a escala do monitor que vai ser
+// gravado.
+func monitorDaTela(tela int) (retangulo, float64) {
+	ms := listarMonitores()
+	if len(ms) == 0 {
 		return retangulo{0, 0, 1920, 1080}, 1
 	}
-	escala := 1.0
-	if pGetDpiForMonitor.Find() == nil {
-		var dx, dy uint32
-		if r, _, _ := pGetDpiForMonitor.Call(monitores[escolhido].h, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dx > 0 {
-			escala = float64(dx) / 96
-		}
+	if tela >= len(ms) {
+		tela = 0
 	}
-	return monitores[escolhido].mi.Monitor, escala
+	m := ms[tela]
+	return retangulo{int32(m.Esquerda), int32(m.Topo), int32(m.Esquerda + m.Largura), int32(m.Topo + m.Altura)}, escalaDoMonitor(m)
 }
 
 func criarJanela(x, y, w, h int32) uintptr {
@@ -188,7 +225,8 @@ func criarJanela(x, y, w, h int32) uintptr {
 }
 
 // mostrarContagem mostra o 3, 2, 1 e só volta quando as janelas sumiram.
-func mostrarContagem(segundos, tela int) {
+// Com a área, o painel fica no meio dela.
+func mostrarContagem(segundos, tela int, area *Area) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if pSetThreadDpiAwareness.Find() == nil {
@@ -197,8 +235,13 @@ func mostrarContagem(segundos, tela int) {
 	registrarClasse()
 	mon, escala := monitorDaTela(tela)
 	lado := int32(math.Round(320 * escala))
-	px := mon.Esq + (mon.Dir-mon.Esq-lado)/2
-	py := mon.Cima + (mon.Baixo-mon.Cima-lado)/2
+	cx, cy := float64(mon.Esq+mon.Dir)/2, float64(mon.Cima+mon.Baixo)/2
+	if area != nil {
+		w, h := float64(mon.Dir-mon.Esq), float64(mon.Baixo-mon.Cima)
+		cx, cy = float64(mon.Esq)+(area.X+area.L/2)*w, float64(mon.Cima)+(area.Y+area.A/2)*h
+	}
+	px := int32(math.Round(cx)) - lado/2
+	py := int32(math.Round(cy)) - lado/2
 
 	sombra := criarJanela(mon.Esq, mon.Cima, mon.Dir-mon.Esq, mon.Baixo-mon.Cima)
 	painel := criarJanela(px, py, lado, lado)

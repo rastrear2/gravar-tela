@@ -17,7 +17,8 @@ import (
 
 // Opcoes do que entra no vídeo.
 type Opcoes struct {
-	Tela    int    // 0 = tela principal, 1 = segunda tela
+	Tela    int    // qual monitor, na ordem de listarMonitores (0 = o principal)
+	Area    *Area  // só um pedaço do monitor; nil = o monitor inteiro
 	Som     bool   // microfone
 	Webcam  bool   // o rosto num círculo no canto, por cima da tela
 	Canto   string // "dir-baixo" (padrão), "esq-baixo", "dir-cima", "esq-cima"
@@ -29,6 +30,30 @@ type Opcoes struct {
 	// Comecou é chamado quando a contagem some e o ffmpeg vai abrir: o
 	// "gravando" aparece já aí, e não 3 s depois, quando a captura se confirma.
 	Comecou func()
+}
+
+// Area é um pedaço do monitor, em frações dele (0 a 1), medido a partir do
+// canto de cima à esquerda. Em fração, e não em pixels, porque a captura do
+// Mac entrega a tela no tamanho de pixels de verdade (o dobro dos pontos, nas
+// telas Retina): o recorte no ffmpeg (iw*X, ih*Y) acerta em qualquer escala.
+type Area struct{ X, Y, L, A float64 }
+
+// Monitor é uma tela ligada no computador, como aparece no menu.
+type Monitor struct {
+	Nome              string
+	Largura, Altura   int // em pixels
+	Esquerda, Topo    int // posição na área de trabalho, em pixels (Windows)
+	Principal, Embuti bool
+	ID                uint32 // Mac: o número da tela no CoreGraphics
+}
+
+// Rotulo é o texto do monitor no menu.
+func (m Monitor) Rotulo() string {
+	r := m.Nome
+	if m.Principal {
+		r += " (principal)"
+	}
+	return r
 }
 
 // Gravacao é um ffmpeg rodando.
@@ -79,6 +104,9 @@ func Comecar(o Opcoes) (*Gravacao, error) {
 	if o.FPS <= 0 {
 		o.FPS = 30
 	}
+	if err := garantirPermissoes(o.Som, o.Webcam); err != nil {
+		return nil, err
+	}
 	ap, err := aparelhos(bin, o.Tela, o.Som, o.Webcam)
 	if err != nil {
 		return nil, err
@@ -100,7 +128,7 @@ func Comecar(o Opcoes) (*Gravacao, error) {
 	// sharingType = none não vale para a captura), então o vídeo só pode
 	// começar depois que ela some.
 	if o.Contagem > 0 {
-		mostrarContagem(o.Contagem, o.Tela)
+		mostrarContagem(o.Contagem, o.Tela, o.Area)
 	}
 	if o.Comecou != nil {
 		o.Comecou()
@@ -120,6 +148,11 @@ func Comecar(o Opcoes) (*Gravacao, error) {
 	if o.Webcam {
 		permissao += ", a Câmera"
 	}
+	// A dica de permissão só quando pode ser permissão: erro de opção do
+	// ffmpeg mandava a pessoa para os Ajustes à toa (21/12/2026).
+	if ultimo != nil && strings.Contains(ultimo.Error(), "Invalid argument") {
+		return nil, fmt.Errorf("a gravação não começou (%v). Os detalhes estão em %s", ultimo, ondeFicaORegistro())
+	}
 	return nil, fmt.Errorf("a gravação não começou (%v). %s", ultimo, dicaDePermissao(permissao))
 }
 
@@ -137,9 +170,16 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	}
 	proxima := 1
 	cam, mascara, aro, mic := -1, -1, -1, -1
+	// O círculo da webcam tem 1/6 da largura do vídeo: numa área pequena,
+	// a largura é a da área, e não a do monitor.
 	lado := 320
 	if o.Largura > 0 {
 		lado = o.Largura / 6
+	}
+	if o.Area != nil {
+		if l := larguraDaArea(o); l > 0 {
+			lado = max(120, l/6)
+		}
 	}
 	lado -= lado % 2
 	if o.Webcam {
@@ -174,10 +214,21 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	if o.Largura > 0 {
 		escala = fmt.Sprintf("scale=%d:-2:flags=lanczos", o.Largura)
 	}
+	recorte := ""
+	if a := o.Area; a != nil {
+		// O pedaço escolhido, com largura e altura pares (o H.264 exige).
+		// Só diminui: uma área pequena fica no tamanho dela, sem esticar.
+		recorte = fmt.Sprintf("crop=w='trunc(iw*%.5f/2)*2':h='trunc(ih*%.5f/2)*2':x='trunc(iw*%.5f)':y='trunc(ih*%.5f)',",
+			a.L, a.A, a.X, a.Y)
+		escala = "null"
+		if o.Largura > 0 {
+			escala = fmt.Sprintf("scale=w='trunc(min(%d,iw)/2)*2':h=-2:flags=lanczos", o.Largura)
+		}
+	}
 	// fps=N nas entradas ao vivo: a tela e a câmera chegam com relógios
 	// diferentes, e sem isso o overlay esperava uma pela outra (5 quadros por
 	// segundo em vez de 30).
-	grafo := fmt.Sprintf("[0:v]%sfps=%d,setpts=PTS-STARTPTS,%s", tela.Antes, o.FPS, escala)
+	grafo := fmt.Sprintf("[0:v]%s%sfps=%d,setpts=PTS-STARTPTS,%s", tela.Antes, recorte, o.FPS, escala)
 	if cam >= 0 {
 		x, y := posicao(o.Canto)
 		// O rosto: recorte quadrado no meio, espelhado (como num espelho), num
@@ -224,6 +275,7 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	select {
 	case err := <-g.fim:
 		os.Remove(saida)
+		registrar(fmt.Sprintf("ffmpeg %s\n%s", strings.Join(args, " "), erros.String()))
 		return nil, err
 	case <-time.After(3 * time.Second):
 	}
@@ -244,6 +296,25 @@ func (g *Gravacao) Parar() error {
 		return errors.New("o arquivo não foi gravado")
 	}
 	return nil
+}
+
+// larguraDaArea: a largura final do vídeo de uma área, em pixels (0 se não
+// der para saber).
+func larguraDaArea(o Opcoes) int {
+	ms := listarMonitores()
+	if o.Tela >= len(ms) || o.Area == nil {
+		return 0
+	}
+	l := int(o.Area.L * float64(ms[o.Tela].Largura))
+	if o.Largura > 0 && l > o.Largura {
+		l = o.Largura
+	}
+	return l
+}
+
+// areaValida descarta a seleção torta ou pequena demais.
+func areaValida(a Area) bool {
+	return a.L > 0.01 && a.A > 0.01 && a.X >= 0 && a.Y >= 0 && a.X+a.L <= 1.0001 && a.Y+a.A <= 1.0001
 }
 
 // Caiu avisa quando o ffmpeg parou sozinho no meio.

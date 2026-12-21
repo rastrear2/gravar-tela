@@ -42,20 +42,39 @@ func prepararProcesso(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 }
 
+// garantirPermissoes: no Windows a captura da tela não pede permissão, e a
+// do microfone e da câmera aparece no erro do próprio ffmpeg.
+func garantirPermissoes(som, webcam bool) error { return nil }
+
+func registrar(string) {}
+
+func ondeFicaORegistro() string { return "(sem registro no Windows)" }
+
 func dicaDePermissao(o string) string {
 	return "Confira em Configurações › Privacidade e segurança se os aplicativos da área de trabalho podem usar a câmera e o microfone."
 }
 
 func aparelhos(bin string, tela int, som, webcam bool) (Aparelhos, error) {
-	ap := Aparelhos{Telas: []EntradaDeTela{{
-		// Duplicação de Área de Trabalho (Windows 8 em diante): leve e por monitor.
-		Args:  []string{"-f", "lavfi", "-i", fmt.Sprintf("ddagrab=output_idx=%d:framerate=30:draw_mouse=1", tela)},
-		Antes: "hwdownload,format=bgra,",
-	}}}
-	if tela == 0 {
-		// A alternativa mais antiga, para quando o ddagrab não abre (área de
-		// trabalho remota, placa de vídeo sem suporte). Grava a área inteira.
-		ap.Telas = append(ap.Telas, EntradaDeTela{Args: []string{"-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1", "-i", "desktop"}})
+	ms := listarMonitores()
+	if tela >= len(ms) {
+		return Aparelhos{}, fmt.Errorf("não achei a tela %d (o monitor está ligado?)", tela+1)
+	}
+	m := ms[tela]
+	// O gdigrab acha o monitor pela posição na área de trabalho, em pixels:
+	// acerta qualquer monitor, com qualquer escala.
+	gdi := EntradaDeTela{Args: []string{"-f", "gdigrab", "-framerate", "30", "-draw_mouse", "1",
+		"-offset_x", fmt.Sprint(m.Esquerda), "-offset_y", fmt.Sprint(m.Topo),
+		"-video_size", fmt.Sprintf("%dx%d", m.Largura, m.Altura), "-i", "desktop"}}
+	ap := Aparelhos{Telas: []EntradaDeTela{gdi}}
+	if m.Principal {
+		// No principal, primeiro a Duplicação de Área de Trabalho (Windows 8
+		// em diante), que pesa menos: o principal é sempre a saída 0. O
+		// gdigrab fica de alternativa (área de trabalho remota, placa sem
+		// suporte).
+		ap.Telas = []EntradaDeTela{{
+			Args:  []string{"-f", "lavfi", "-i", "ddagrab=output_idx=0:framerate=30:draw_mouse=1"},
+			Antes: "hwdownload,format=bgra,",
+		}, gdi}
 	}
 	if !som && !webcam {
 		return ap, nil
@@ -81,23 +100,19 @@ func aparelhos(bin string, tela int, som, webcam bool) (Aparelhos, error) {
 		if camera == "" {
 			return Aparelhos{}, errors.New("não achei nenhuma webcam")
 		}
-		ap.Camera = []string{"-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "256M", "-i", "video=" + camera}
+		ap.Camera = []string{"-f", "dshow", "-rtbufsize", "256M", "-i", "video=" + camera}
 		if microfone != "" {
-			ap.CameraComMicrofone = []string{"-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "256M", "-i", "video=" + camera + ":audio=" + microfone}
+			ap.CameraComMicrofone = []string{"-f", "dshow", "-rtbufsize", "256M", "-i", "video=" + camera + ":audio=" + microfone}
 		}
 	}
 	if som {
 		if microfone == "" {
 			return Aparelhos{}, errors.New("não achei nenhum microfone")
 		}
-		ap.Microfone = []string{"-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "64M", "-i", "audio=" + microfone}
+		ap.Microfone = []string{"-f", "dshow", "-rtbufsize", "64M", "-i", "audio=" + microfone}
 	}
 	return ap, nil
 }
-
-// quantasTelas: o Windows não lista os monitores pelo ffmpeg; a opção da
-// segunda tela fica sempre no menu, e a gravação avisa se ela não existir.
-func quantasTelas() int { return 2 }
 
 // avisar: a bandeja do Windows não tem texto; o ícone vermelho e a dica dele
 // fazem esse papel.

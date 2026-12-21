@@ -82,7 +82,7 @@ func sair(msg string) {
 
 func main() {
 	noTerminal := flag.Bool("terminal", false, "grava pelo Terminal, sem o menu")
-	tela := flag.Int("tela", 0, "qual tela gravar: 0 = principal, 1 = segunda tela")
+	tela := flag.Int("tela", 0, "qual monitor gravar, pelo número do -listar (0 = o principal)")
 	som := flag.Bool("som", false, "grava também o microfone")
 	webcam := flag.Bool("webcam", false, "mostra a webcam num círculo no canto")
 	canto := flag.String("canto", "dir-baixo", "canto da webcam: dir-baixo, esq-baixo, dir-cima, esq-cima")
@@ -103,6 +103,9 @@ func main() {
 		}
 		fmt.Println("ffmpeg:", bin)
 		fmt.Println("vídeos em:", pastaDosVideos())
+		for i, m := range listarMonitores() {
+			fmt.Printf("monitor %d: %s, %d×%d\n", i, m.Rotulo(), m.Largura, m.Altura)
+		}
 		ap, err := aparelhos(bin, *tela, true, true)
 		if err != nil {
 			fmt.Println("aviso:", err)

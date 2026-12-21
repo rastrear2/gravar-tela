@@ -28,8 +28,10 @@ func barraDeMenus() {
 	systray.Run(func() {
 		var mu sync.Mutex
 		var atual *Gravacao
-		tela := 0
-		duasTelas := quantasTelas() >= 2
+		// O que gravar: um monitor inteiro (pela ordem de listarMonitores) ou
+		// uma área, escolhida com o mouse na hora de gravar.
+		tela, comArea := 0, false
+		monitores := monitoresOuPadrao(listarMonitores())
 
 		parado := func() { mostrarEstado("⏺ Gravar", corParado, "Gravar Tela: parado") }
 		parado()
@@ -61,11 +63,50 @@ func barraDeMenus() {
 			}(i, item)
 		}
 		systray.AddSeparator()
-		telaUm := systray.AddMenuItemCheckbox("Tela principal", "", true)
-		telaDois := systray.AddMenuItemCheckbox("Segunda tela (monitor externo)", "", false)
-		if !duasTelas {
-			telaDois.Disable()
+		// Os itens dos monitores são criados de uma vez e escondidos quando
+		// sobram: o menu da bandeja não insere item no meio depois.
+		itensDaTela := make([]*systray.MenuItem, maxMonitores)
+		for i := range itensDaTela {
+			itensDaTela[i] = systray.AddMenuItemCheckbox("Tela", "Grava esta tela inteira", false)
+			itensDaTela[i].Hide()
 		}
+		itemArea := systray.AddMenuItemCheckbox("Uma área da tela (escolher ao gravar)", "Na hora de gravar, você arrasta um retângulo e só ele entra no vídeo", false)
+		marcarTela := func() {
+			for i, item := range itensDaTela {
+				if i >= len(monitores) {
+					item.Hide()
+					continue
+				}
+				item.SetTitle(monitores[i].Rotulo())
+				item.Show()
+				if !comArea && i == tela {
+					item.Check()
+				} else {
+					item.Uncheck()
+				}
+			}
+			if comArea {
+				itemArea.Check()
+			} else {
+				itemArea.Uncheck()
+			}
+		}
+		marcarTela()
+		cliqueNaTela := make(chan int)
+		for i, item := range itensDaTela {
+			go func(i int, item *systray.MenuItem) {
+				for range item.ClickedCh {
+					cliqueNaTela <- i
+				}
+			}(i, item)
+		}
+		// Monitor ligado ou desligado com o app aberto: a lista se refaz.
+		novaLista := make(chan []Monitor)
+		go func() {
+			for range time.Tick(4 * time.Second) {
+				novaLista <- monitoresOuPadrao(listarMonitores())
+			}
+		}()
 		systray.AddSeparator()
 		pasta := systray.AddMenuItem("Abrir a pasta dos vídeos", pastaDosVideos())
 		fechar := systray.AddMenuItem("Sair", "")
@@ -80,31 +121,41 @@ func barraDeMenus() {
 			comSom.Enable()
 			semSom.Enable()
 			parar.Disable()
-			telaUm.Enable()
-			if duasTelas {
-				telaDois.Enable()
+			for _, item := range itensDaTela {
+				item.Enable()
 			}
+			itemArea.Enable()
 			webcam.Enable()
 			cantoMenu.Enable()
 			contagem.Enable()
 		}
 
-		iniciar := func(som bool) {
+		iniciar := func(som bool, tela int, comArea bool) {
 			mu.Lock()
 			if atual != nil {
 				mu.Unlock()
 				return
 			}
 			mu.Unlock()
-			for _, item := range []*systray.MenuItem{comSom, semSom, telaUm, telaDois, webcam, cantoMenu, contagem} {
+			for _, item := range append([]*systray.MenuItem{comSom, semSom, itemArea, webcam, cantoMenu, contagem}, itensDaTela...) {
 				item.Disable()
+			}
+			var area *Area
+			if comArea {
+				mostrarEstado("⬚ Escolha a área…", corApagado, "Arraste para escolher a área; Esc cancela")
+				t, a, ok := selecionarArea()
+				if !ok {
+					ocioso()
+					return
+				}
+				tela, area = t, &a
 			}
 			segundos := 0
 			if comContagem {
 				segundos = 3
 			}
 			mostrarEstado("⏳ Preparando…", corApagado, "Gravar Tela: preparando")
-			g, err := Comecar(Opcoes{Tela: tela, Som: som, Webcam: comWebcam, Canto: canto, Largura: 1920, FPS: 30,
+			g, err := Comecar(Opcoes{Tela: tela, Area: area, Som: som, Webcam: comWebcam, Canto: canto, Largura: 1920, FPS: 30,
 				Contagem: segundos,
 				Comecou:  func() { mostrarEstado("🔴 REC 00:00", corGravar, "Gravando") },
 			})
@@ -124,6 +175,10 @@ func barraDeMenus() {
 			if comWebcam {
 				modo += " e webcam"
 				marcas += " 📷"
+			}
+			if area != nil {
+				modo += ", só a área escolhida"
+				marcas += " ⬚"
 			}
 			avisar("Gravando "+modo, "Para parar: Gravar Tela › Parar e salvar")
 			mostrarEstado("🔴 REC 00:00"+marcas, corGravar, "Gravando "+modo)
@@ -183,9 +238,9 @@ func barraDeMenus() {
 		for {
 			select {
 			case <-comSom.ClickedCh:
-				go iniciar(true)
+				go iniciar(true, tela, comArea)
 			case <-semSom.ClickedCh:
-				go iniciar(false)
+				go iniciar(false, tela, comArea)
 			case <-parar.ClickedCh:
 				g := pararAtual()
 				if g == nil {
@@ -220,14 +275,27 @@ func barraDeMenus() {
 						item.Uncheck()
 					}
 				}
-			case <-telaUm.ClickedCh:
+			case i := <-cliqueNaTela:
+				tela, comArea = i, false
+				marcarTela()
+			case <-itemArea.ClickedCh:
+				comArea = true
+				marcarTela()
+			case ms := <-novaLista:
+				if mesmosMonitores(ms, monitores) {
+					continue
+				}
+				// Continua marcado o mesmo monitor, mesmo que a ordem mude; se
+				// ele foi desligado, volta para o principal.
+				escolhido := monitores[min(tela, len(monitores)-1)]
 				tela = 0
-				telaUm.Check()
-				telaDois.Uncheck()
-			case <-telaDois.ClickedCh:
-				tela = 1
-				telaDois.Check()
-				telaUm.Uncheck()
+				for i, m := range ms {
+					if m.ID == escolhido.ID && m.Nome == escolhido.Nome {
+						tela = i
+					}
+				}
+				monitores = ms
+				marcarTela()
 			case <-pasta.ClickedCh:
 				abrirPasta(pastaDosVideos())
 			case <-fechar.ClickedCh:
@@ -245,4 +313,29 @@ func barraDeMenus() {
 			}
 		}
 	}, func() {})
+}
+
+const maxMonitores = 6
+
+// monitoresOuPadrao: sem conseguir listar, fica a tela principal.
+func monitoresOuPadrao(ms []Monitor) []Monitor {
+	if len(ms) == 0 {
+		return []Monitor{{Nome: "Tela principal"}}
+	}
+	if len(ms) > maxMonitores {
+		ms = ms[:maxMonitores]
+	}
+	return ms
+}
+
+func mesmosMonitores(a, b []Monitor) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

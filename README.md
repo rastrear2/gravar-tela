@@ -43,10 +43,12 @@ a contagem e, quando ela some, a gravação começa (no Mac, o tempo aparece ao 
 do ícone: 🔴 REC). Para terminar, **Parar e salvar**: o vídeo abre selecionado
 na pasta.
 
-No menu também dá para mostrar a webcam no canto (e escolher qual), gravar a
-segunda tela e desligar a contagem.
+No menu também dá para escolher **o que gravar**: um dos monitores ligados
+(aparecem pelo nome) ou **uma área da tela**. Com a área, na hora de gravar a
+tela escurece e você arrasta um retângulo; só ele entra no vídeo (Esc cancela).
+Dá ainda para mostrar a webcam no canto (e escolher qual) e desligar a contagem.
 
-Pelo Terminal: `gravar-tela -terminal [-som] [-webcam] [-tela 1] [-contagem 3] [-duracao 90s]`.
+Pelo Terminal: `gravar-tela -terminal [-som] [-webcam] [-tela 1] [-contagem 3] [-duracao 90s]` (o número de cada monitor aparece em `gravar-tela -listar`).
 
 ## Montar os pacotes
 
