@@ -4,8 +4,13 @@ Grava a tela do computador para vídeos explicativos: com ou sem o som do
 microfone, com a webcam num círculo no canto e uma contagem 3, 2, 1 antes de
 começar. Fica na barra de menus do Mac e perto do relógio no Windows.
 
-Código aberto, licença GPL-3.0 (ver `LICENSE`). A gravação é feita pelo
+**Software livre e de código aberto**, licença [GPL-3.0](LICENSE): qualquer
+pessoa pode usar, estudar, copiar, modificar e redistribuir, de graça, para
+qualquer fim. Quem distribuir uma versão modificada precisa manter a mesma
+licença e abrir o código dela também. A gravação é feita pelo
 [ffmpeg](https://ffmpeg.org), que vai junto nos pacotes, também GPL.
+
+Criado e mantido por **Marcos Moraes** ([@socramjunio2](https://github.com/socramjunio2)), o principal contribuidor.
 
 ## Instalar
 
@@ -76,3 +81,17 @@ primeira vez o Windows mostra "O Windows protegeu o computador". Clique em
   (Windows): o 3, 2, 1. A captura grava a janela da contagem, então o ffmpeg
   só abre depois que ela some.
 - `arte/icone.svg`: o ícone (`icone-1024.png` é ele renderizado).
+
+## Contribuir
+
+O código é aberto para todos. Achou um defeito ou tem uma ideia? Abra uma
+[issue](https://github.com/rastrear2/gravar-tela/issues). Quer mexer no código?
+Faça um fork e mande um pull request: veja [CONTRIBUTING.md](CONTRIBUTING.md).
+Quem contribuir entra em [AUTHORS.md](AUTHORS.md).
+
+## Autor
+
+**Marcos Moraes** ([@socramjunio2](https://github.com/socramjunio2)), criador e
+principal contribuidor.
+
+© 2026 Marcos Moraes e contribuidores. Distribuído sob a [GPL-3.0](LICENSE).
