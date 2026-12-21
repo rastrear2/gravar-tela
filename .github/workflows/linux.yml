@@ -70,6 +70,8 @@ jobs:
           GRAVAR_TELA_COMPOSITOR=1 go test -count=1 -v -run 'X11Contagem|X11Selecao' ./...
           pkill picom || true
           sleep 1
+          # Sem o compositor, o X volta a pintar o fundo; pinta de novo por garantia.
+          xsetroot -solid "#3366cc"
 
       - name: Listar
         run: |
@@ -90,6 +92,8 @@ jobs:
             set -- $cor
             [ "$3" -gt 120 ] || { echo "::error::o vídeo saiu escuro"; exit 1; }
           }
+          # Prova do ambiente, sem o programa: o ffmpeg sozinho vê o fundo azul?
+          ffmpeg -v error -f x11grab -video_size 64x64 -i "$DISPLAY+10,10" -frames:v 1 -vf scale=1:1 -f rawvideo -pix_fmt rgb24 - | od -An -tu1 | sed 's/^/fundo pelo ffmpeg direto: /'
           ./gravar-tela -terminal -duracao 4s -contagem 1 -mostrar=false -saida /tmp/principal.mp4 < /dev/null
           confere /tmp/principal.mp4
           if [ "$GRAVAR_TELA_MONITORES" = 2 ]; then
