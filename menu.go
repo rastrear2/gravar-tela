@@ -31,6 +31,7 @@ func barraDeMenus() {
 		// O que gravar: um monitor inteiro (pela ordem de listarMonitores) ou
 		// uma área, escolhida com o mouse na hora de gravar.
 		tela, comArea := 0, false
+		var area *Area // a área escolhida (com comArea), na tela `tela`
 		monitores := monitoresOuPadrao(listarMonitores())
 
 		parado := func() { mostrarEstado("⏺ Gravar", corParado, "Gravar Tela: parado") }
@@ -70,7 +71,7 @@ func barraDeMenus() {
 			itensDaTela[i] = systray.AddMenuItemCheckbox("Tela", "Grava esta tela inteira", false)
 			itensDaTela[i].Hide()
 		}
-		itemArea := systray.AddMenuItemCheckbox("Uma área da tela (escolher ao gravar)", "Na hora de gravar, você arrasta um retângulo e só ele entra no vídeo", false)
+		itemArea := systray.AddMenuItemCheckbox(tituloDaArea(nil, nil), "Abre a seleção: clique numa janela ou arraste um retângulo; só ele entra no vídeo", false)
 		marcarTela := func() {
 			for i, item := range itensDaTela {
 				if i >= len(monitores) {
@@ -90,7 +91,26 @@ func barraDeMenus() {
 			} else {
 				itemArea.Uncheck()
 			}
+			var m *Monitor
+			if tela < len(monitores) {
+				m = &monitores[tela]
+			}
+			if comArea {
+				itemArea.SetTitle(tituloDaArea(area, m))
+			} else {
+				itemArea.SetTitle(tituloDaArea(nil, nil))
+			}
 		}
+		// A seleção abre na hora do clique no item, e a área fica guardada
+		// para o Gravar: marcar o item e só ver algo ao gravar parecia que o
+		// clique não tinha feito nada (21/12/2026).
+		type escolha struct {
+			tela int
+			area Area
+			ok   bool
+		}
+		areaEscolhida := make(chan escolha)
+		selecionando := false
 		marcarTela()
 		cliqueNaTela := make(chan int)
 		for i, item := range itensDaTela {
@@ -130,7 +150,7 @@ func barraDeMenus() {
 			contagem.Enable()
 		}
 
-		iniciar := func(som bool, tela int, comArea bool) {
+		iniciar := func(som bool, tela int, area *Area) {
 			mu.Lock()
 			if atual != nil {
 				mu.Unlock()
@@ -140,17 +160,7 @@ func barraDeMenus() {
 			for _, item := range append([]*systray.MenuItem{comSom, semSom, itemArea, webcam, cantoMenu, contagem}, itensDaTela...) {
 				item.Disable()
 			}
-			var area *Area
-			registrar(fmt.Sprintf("gravar: som=%v tela=%d área=%v", som, tela, comArea))
-			if comArea {
-				mostrarEstado("⬚ Escolha a área…", corApagado, "Arraste para escolher a área; Esc cancela")
-				t, a, ok := selecionarArea()
-				if !ok {
-					ocioso()
-					return
-				}
-				tela, area = t, &a
-			}
+			registrar(fmt.Sprintf("gravar: som=%v tela=%d área=%+v", som, tela, area))
 			segundos := 0
 			if comContagem {
 				segundos = 3
@@ -239,9 +249,9 @@ func barraDeMenus() {
 		for {
 			select {
 			case <-comSom.ClickedCh:
-				go iniciar(true, tela, comArea)
+				go iniciar(true, tela, areaSeHouver(comArea, area))
 			case <-semSom.ClickedCh:
-				go iniciar(false, tela, comArea)
+				go iniciar(false, tela, areaSeHouver(comArea, area))
 			case <-parar.ClickedCh:
 				g := pararAtual()
 				if g == nil {
@@ -280,7 +290,23 @@ func barraDeMenus() {
 				tela, comArea = i, false
 				marcarTela()
 			case <-itemArea.ClickedCh:
-				comArea = true
+				if selecionando {
+					continue
+				}
+				selecionando = true
+				registrar("menu: escolher uma área")
+				go func() {
+					t, a, ok := selecionarArea()
+					areaEscolhida <- escolha{t, a, ok}
+				}()
+			case e := <-areaEscolhida:
+				selecionando = false
+				if e.ok {
+					tela, comArea = e.tela, true
+					a := e.area
+					area = &a
+				}
+				// Esc: fica como estava.
 				marcarTela()
 			case ms := <-novaLista:
 				if mesmosMonitores(ms, monitores) {
@@ -296,6 +322,10 @@ func barraDeMenus() {
 					}
 				}
 				monitores = ms
+				if comArea {
+					// A área era de um monitor que pode ter mudado de lugar.
+					comArea, area = false, nil
+				}
 				marcarTela()
 			case <-pasta.ClickedCh:
 				abrirPasta(pastaDosVideos())
@@ -339,4 +369,21 @@ func mesmosMonitores(a, b []Monitor) bool {
 		}
 	}
 	return true
+}
+
+func areaSeHouver(comArea bool, a *Area) *Area {
+	if !comArea || a == nil {
+		return nil
+	}
+	c := *a
+	return &c
+}
+
+// tituloDaArea: "Uma área da tela…" ou a área escolhida, com o tamanho.
+func tituloDaArea(a *Area, m *Monitor) string {
+	if a == nil || m == nil {
+		return "Escolher uma área da tela…"
+	}
+	return fmt.Sprintf("Área de %d × %d em %s (clique para trocar)",
+		int(a.L*float64(m.Largura)), int(a.A*float64(m.Altura)), m.Nome)
 }
