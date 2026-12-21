@@ -43,13 +43,19 @@ jobs:
           nohup Xvfb :99 -screen 0 3840x1080x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
           for i in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep 0.2; done
           xdpyinfo | grep -E "dimensions|depth of root"
-          if xrandr --setmonitor ESQUERDA 1920/508x1080/286+0+0 screen && \
-             xrandr --setmonitor DIREITA 1920/508x1080/286+1920+0 none; then
+          # O Xvfb tem uma saída só ("screen"). Dois monitores lógicos sem
+          # saída ("none") dividem a tela ao meio; o automático sai de cena.
+          xrandr --setmonitor ESQUERDA 1920/508x1080/286+0+0 none || true
+          xrandr --setmonitor DIREITA 1920/508x1080/286+1920+0 none || true
+          xrandr --listmonitors
+          # Vale o que o X diz que existe, e não o "deu certo" do comando.
+          n=$(xrandr --listmonitors | sed -n 's/^Monitors: *//p')
+          echo "o X tem $n monitor(es)"
+          if [ "$n" = "2" ]; then
             echo "GRAVAR_TELA_MONITORES=2" >> "$GITHUB_ENV"
           else
-            echo "::warning::o Xvfb não aceitou os dois monitores; segue com um"
+            echo "::warning::o Xvfb ficou com $n monitor(es); segue com o que tem"
           fi
-          xrandr --listmonitors
           xsetroot -solid "#3366cc"
           nohup openbox > /tmp/openbox.log 2>&1 &
           sleep 1
