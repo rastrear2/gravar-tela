@@ -24,6 +24,11 @@ type Opcoes struct {
 	Largura int    // largura do vídeo; 0 = tamanho real da tela
 	FPS     int
 	Saida   string
+	// Contagem: segundos do 3, 2, 1 na tela antes de gravar (0 = sem).
+	Contagem int
+	// Comecou é chamado quando a contagem some e o ffmpeg vai abrir: o
+	// "gravando" aparece já aí, e não 3 s depois, quando a captura se confirma.
+	Comecou func()
 }
 
 // Gravacao é um ffmpeg rodando.
@@ -90,6 +95,15 @@ func Comecar(o Opcoes) (*Gravacao, error) {
 			partes = append(partes, "sem-audio")
 		}
 		saida = filepath.Join(pastaDosVideos(), strings.Join(partes, "-")+".mp4")
+	}
+	// A contagem roda ANTES do ffmpeg: o Mac grava a janela dela (o
+	// sharingType = none não vale para a captura), então o vídeo só pode
+	// começar depois que ela some.
+	if o.Contagem > 0 {
+		mostrarContagem(o.Contagem, o.Tela)
+	}
+	if o.Comecou != nil {
+		o.Comecou()
 	}
 	var ultimo error
 	for _, tela := range ap.Telas {
@@ -199,7 +213,7 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("não consegui iniciar o ffmpeg: %w", err)
 	}
-	g := &Gravacao{cmd: cmd, stdin: stdin, fim: make(chan error, 1), Arquivo: saida, ComSom: o.Som}
+	g := &Gravacao{cmd: cmd, stdin: stdin, fim: make(chan error, 1), Arquivo: saida, ComSom: o.Som, Inicio: time.Now()}
 	go func() {
 		err := cmd.Wait()
 		if err != nil && erros.Len() > 0 {
@@ -213,7 +227,6 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 		return nil, err
 	case <-time.After(3 * time.Second):
 	}
-	g.Inicio = time.Now()
 	return g, nil
 }
 

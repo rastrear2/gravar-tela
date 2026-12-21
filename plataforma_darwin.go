@@ -126,3 +126,21 @@ func alertar(titulo, texto string) { avisar(titulo, texto) }
 func mostrarArquivo(caminho string) { exec.Command("open", "-R", caminho).Run() }
 
 func abrirPasta(caminho string) { exec.Command("open", caminho).Run() }
+
+// mostrarContagem: o 3, 2, 1 é um programinha à parte (contagem/contagem.swift),
+// porque a janela por cima de tudo, de vidro e com animação, é coisa do
+// AppKit. Dentro do app ele fica em Contents/Resources; sem ele, grava sem a
+// contagem.
+func mostrarContagem(segundos, tela int) {
+	var locais []string
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		locais = append(locais, filepath.Join(dir, "..", "Resources", "contagem"), filepath.Join(dir, "contagem-mac"))
+	}
+	for _, l := range locais {
+		if _, err := os.Stat(l); err == nil {
+			exec.Command(l, fmt.Sprint(segundos), fmt.Sprint(tela)).Run()
+			return
+		}
+	}
+}

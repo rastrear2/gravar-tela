@@ -7,8 +7,6 @@ import (
 	"image/color"
 	"image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 )
 
@@ -18,7 +16,9 @@ var (
 	corApagado = color.NRGBA{0xf2, 0xa1, 0x9f, 0xff} // vermelho claro (o pisca)
 )
 
-// desenharIcone: um anel com uma bolinha no meio, o símbolo de gravar.
+// desenharIcone: o ícone da bandeja (um anel com uma bolinha no meio), que
+// precisa ser simples para ler bem em 16 px. O ícone do app é outro, desenhado
+// em arte/icone.svg.
 func desenharIcone(lado int, cor color.NRGBA, fundoBranco bool) image.Image {
 	img := image.NewNRGBA(image.Rect(0, 0, lado, lado))
 	c := float64(lado) / 2
@@ -90,24 +90,4 @@ func iconeDaBandeja(cor color.NRGBA) []byte {
 		return icoDe(desenharIcone(16, cor, false), desenharIcone(32, cor, false), desenharIcone(48, cor, false))
 	}
 	return pngDe(desenharIcone(36, cor, false))
-}
-
-// gerarIcones escreve os ícones do app e do instalador (usado pelos scripts
-// de empacotamento: `gravar-tela -gerar-icones <pasta>`).
-func gerarIcones(pasta string) error {
-	os.MkdirAll(filepath.Join(pasta, "icone.iconset"), 0o755)
-	for _, t := range []struct {
-		nome string
-		lado int
-	}{
-		{"icon_16x16.png", 16}, {"icon_16x16@2x.png", 32}, {"icon_32x32.png", 32}, {"icon_32x32@2x.png", 64},
-		{"icon_128x128.png", 128}, {"icon_128x128@2x.png", 256}, {"icon_256x256.png", 256},
-		{"icon_256x256@2x.png", 512}, {"icon_512x512.png", 512}, {"icon_512x512@2x.png", 1024},
-	} {
-		if err := os.WriteFile(filepath.Join(pasta, "icone.iconset", t.nome), pngDe(desenharIcone(t.lado, corGravar, true)), 0o644); err != nil {
-			return err
-		}
-	}
-	ico := icoDe(desenharIcone(16, corGravar, true), desenharIcone(32, corGravar, true), desenharIcone(48, corGravar, true), desenharIcone(256, corGravar, true))
-	return os.WriteFile(filepath.Join(pasta, "gravar-tela.ico"), ico, 0o644)
 }

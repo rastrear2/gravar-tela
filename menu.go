@@ -39,6 +39,8 @@ func barraDeMenus() {
 		parar := systray.AddMenuItem("Parar e salvar", "Para e salva o vídeo")
 		parar.Disable()
 		systray.AddSeparator()
+		contagem := systray.AddMenuItemCheckbox("Contagem 3, 2, 1 antes de gravar", "Um aviso grande no meio da tela; não entra no vídeo", true)
+		comContagem := true
 		webcam := systray.AddMenuItemCheckbox("Mostrar a webcam no canto", "O seu rosto num círculo, por cima da tela", false)
 		cantoMenu := systray.AddMenuItem("Canto da webcam", "")
 		cantos := []struct{ chave, nome string }{
@@ -84,6 +86,7 @@ func barraDeMenus() {
 			}
 			webcam.Enable()
 			cantoMenu.Enable()
+			contagem.Enable()
 		}
 
 		iniciar := func(som bool) {
@@ -93,11 +96,18 @@ func barraDeMenus() {
 				return
 			}
 			mu.Unlock()
-			for _, item := range []*systray.MenuItem{comSom, semSom, telaUm, telaDois, webcam, cantoMenu} {
+			for _, item := range []*systray.MenuItem{comSom, semSom, telaUm, telaDois, webcam, cantoMenu, contagem} {
 				item.Disable()
 			}
+			segundos := 0
+			if comContagem {
+				segundos = 3
+			}
 			mostrarEstado("⏳ Preparando…", corApagado, "Gravar Tela: preparando")
-			g, err := Comecar(Opcoes{Tela: tela, Som: som, Webcam: comWebcam, Canto: canto, Largura: 1920, FPS: 30})
+			g, err := Comecar(Opcoes{Tela: tela, Som: som, Webcam: comWebcam, Canto: canto, Largura: 1920, FPS: 30,
+				Contagem: segundos,
+				Comecou:  func() { mostrarEstado("🔴 REC 00:00", corGravar, "Gravando") },
+			})
 			if err != nil {
 				alertar("Gravar Tela: não gravou", err.Error())
 				ocioso()
@@ -187,6 +197,13 @@ func barraDeMenus() {
 					salvar(g)
 					ocioso()
 				}()
+			case <-contagem.ClickedCh:
+				comContagem = !comContagem
+				if comContagem {
+					contagem.Check()
+				} else {
+					contagem.Uncheck()
+				}
 			case <-webcam.ClickedCh:
 				comWebcam = !comWebcam
 				if comWebcam {

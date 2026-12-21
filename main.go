@@ -8,6 +8,7 @@
 //	gravar-tela -terminal -som -webcam    com microfone e webcam
 //	gravar-tela -terminal -tela 1         a segunda tela
 //	gravar-tela -terminal -duracao 90s    para sozinho (também para com kill -TERM)
+//	gravar-tela -terminal -contagem 3     mostra o 3, 2, 1 antes de começar
 //
 // Licença: GPL-3.0 (ver LICENSE). Leva junto o ffmpeg, também GPL.
 package main
@@ -89,16 +90,12 @@ func main() {
 	largura := flag.Int("largura", 1920, "largura do vídeo (0 = tamanho real da tela)")
 	saida := flag.String("saida", "", "arquivo de saída (padrão: a pasta dos vídeos)")
 	mostrar := flag.Bool("mostrar", true, "mostra o arquivo quando termina")
+	contagem := flag.Int("contagem", 0, "segundos do 3, 2, 1 na tela antes de gravar (o menu usa 3)")
 	limite := flag.Duration("duracao", 0, "para sozinho depois desse tempo (ex.: 90s, 5m)")
 	listar := flag.Bool("listar", false, "mostra o ffmpeg, a pasta dos vídeos e os aparelhos encontrados")
-	icones := flag.String("gerar-icones", "", "escreve os ícones do app nesta pasta (para o empacotamento)")
 	flag.Parse()
 
 	switch {
-	case *icones != "":
-		if err := gerarIcones(*icones); err != nil {
-			sair(err.Error())
-		}
 	case *listar:
 		bin, err := ffmpeg()
 		if err != nil {
@@ -112,7 +109,7 @@ func main() {
 		}
 		fmt.Printf("tela: %v\ncâmera: %v\nmicrofone: %v\n", ap.Telas, ap.Camera, ap.Microfone)
 	case *noTerminal:
-		terminal(Opcoes{Tela: *tela, Som: *som, Webcam: *webcam, Canto: *canto, Largura: *largura, FPS: *fps, Saida: *saida}, *mostrar, *limite)
+		terminal(Opcoes{Tela: *tela, Som: *som, Webcam: *webcam, Canto: *canto, Largura: *largura, FPS: *fps, Saida: *saida, Contagem: *contagem}, *mostrar, *limite)
 	default:
 		barraDeMenus()
 	}

@@ -1,3 +1,6 @@
 gravar-tela
 *.mp4
 terceiros/
+contagem-mac
+*.exe
+dist/
