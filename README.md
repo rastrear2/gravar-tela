@@ -12,6 +12,19 @@ licença e abrir o código dela também. A gravação é feita pelo
 
 Criado e mantido por **Marcos Moraes** ([@socramjunio2](https://github.com/socramjunio2)), o principal contribuidor.
 
+## Por que este projeto existe
+
+Hoje, boa parte dos gravadores de tela é paga ou cheia de limites: assinatura
+mensal, gravação cortada depois de alguns minutos, marca d'água no vídeo,
+cadastro obrigatório, vídeo enviado para a nuvem de outra empresa e os
+recursos úteis (webcam, áudio, qualidade alta) guardados no plano pago.
+
+O Gravar Tela foi feito para quem quer um programa **gratuito, sem fins
+lucrativos e sem pegadinhas**: sem limite de tempo, sem marca d'água, sem
+cadastro, sem propaganda e sem mandar nada para a internet. O vídeo é gravado
+direto no seu computador e é só seu. O código é aberto para qualquer pessoa
+conferir o que o programa faz, melhorar e compartilhar.
+
 ## Instalar
 
 **[Baixe a versão mais recente](https://github.com/rastrear2/gravar-tela/releases/latest)**, com o `.dmg` para Mac e o instalador para Windows.
