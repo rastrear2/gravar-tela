@@ -332,7 +332,8 @@ func ultimaLinha(s string) string {
 	return strings.TrimSpace(linhas[len(linhas)-1])
 }
 
-// ffmpeg acha o ffmpeg: primeiro o que vem junto do app, depois o instalado.
+// ffmpeg acha o ffmpeg: primeiro o que vem junto do app, depois o instalado
+// (no Linux, o da distribuição).
 func ffmpeg() (string, error) {
 	for _, p := range locaisDoFfmpeg() {
 		if p == "" {
@@ -345,7 +346,7 @@ func ffmpeg() (string, error) {
 	if p, err := exec.LookPath(nomeDoFfmpeg()); err == nil {
 		return p, nil
 	}
-	return "", errors.New("não achei o ffmpeg: reinstale o Gravar Tela")
+	return "", errors.New(semFfmpeg())
 }
 
 func listarAparelhos(bin string, args ...string) string {

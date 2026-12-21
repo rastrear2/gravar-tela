@@ -2,8 +2,8 @@ package main
 
 // O desenho da contagem 3, 2, 1 feito em Go puro, quadro a quadro: o painel
 // escuro de cantos redondos, o anel vermelho que se esvazia, o número e, no
-// fim, "● Gravando". O Windows usa este desenho; o Mac tem a versão do AppKit
-// (contagem/contagem.swift), com o vidro de verdade.
+// fim, "● Gravando". O Windows e o Linux usam este desenho; o Mac tem a
+// versão do AppKit (contagem/contagem.swift), com o vidro de verdade.
 
 import (
 	"image"

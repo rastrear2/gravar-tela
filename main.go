@@ -1,6 +1,6 @@
 // Gravar Tela: grava a tela, com ou sem áudio e com a webcam num círculo no
-// canto, para vídeos explicativos. Roda no Mac (barra de menus) e no Windows
-// (bandeja, ao lado do relógio).
+// canto, para vídeos explicativos. Roda no Mac (barra de menus), no Windows
+// e no Linux com X11 (bandeja, ao lado do relógio).
 //
 // Sem argumentos abre o menu. No Terminal:
 //
@@ -10,7 +10,8 @@
 //	gravar-tela -terminal -duracao 90s    para sozinho (também para com kill -TERM)
 //	gravar-tela -terminal -contagem 3     mostra o 3, 2, 1 antes de começar
 //
-// Licença: GPL-3.0 (ver LICENSE). Leva junto o ffmpeg, também GPL.
+// Licença: GPL-3.0 (ver LICENSE). Leva junto o ffmpeg, também GPL (no Linux,
+// usa o da distribuição).
 package main
 
 import (

@@ -14,6 +14,8 @@ import (
 
 const temTituloNaBarra = false // no Windows a bandeja só mostra o ícone (e a dica)
 
+func semFfmpeg() string { return "não achei o ffmpeg: reinstale o Gravar Tela" }
+
 func nomeDoFfmpeg() string { return "ffmpeg.exe" }
 
 // locaisDoFfmpeg: o ffmpeg.exe que o instalador põe ao lado do programa.

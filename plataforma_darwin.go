@@ -13,6 +13,8 @@ import (
 
 const temTituloNaBarra = true // no Mac o texto aparece ao lado do ícone
 
+func semFfmpeg() string { return "não achei o ffmpeg: reinstale o Gravar Tela" }
+
 func nomeDoFfmpeg() string { return "ffmpeg" }
 
 // locaisDoFfmpeg: o que vem dentro do app (Contents/Resources) e o do Homebrew.
