@@ -245,8 +245,8 @@ func gstreamerQueFalta() []string {
 	return falta
 }
 
-// prepararWayland pede a tela ao portal e mede a imagem. Volta a fonte da
-// gravação, pronta para ligar depois da contagem.
+// prepararWayland pede a tela ao portal. Volta a fonte da gravação, pronta
+// para ligar depois da contagem (só então o GStreamer se conecta ao nó).
 func prepararWayland() (*pontePipeWire, error) {
 	if falta := gstreamerQueFalta(); len(falta) > 0 {
 		return nil, errors.New(faltaGstreamer(falta, osRelease()))
@@ -261,35 +261,7 @@ func prepararWayland() (*pontePipeWire, error) {
 		return nil, err
 	}
 	f := fs[0]
-	l, a, err := p.medir(f.No)
-	if err != nil {
-		registrar(fmt.Sprintf("portal: a sonda não mediu a imagem (%v); vale o tamanho do portal", err))
-		l, a = f.Largura, f.Altura
-	}
-	if l <= 0 || a <= 0 {
-		p.fecharSessao()
-		return nil, errors.New("não consegui saber o tamanho da tela que o portal entregou")
-	}
-	return &pontePipeWire{portal: p, no: f.No, largura: l, altura: a, parou: make(chan struct{})}, nil
-}
-
-// medir: o tamanho de verdade da imagem, em pixels, por um quadro só.
-func (p *portal) medir(no uint32) (int, int, error) {
-	pw, err := p.abrirPipeWire()
-	if err != nil {
-		return 0, 0, err
-	}
-	defer pw.Close()
-	ctx, fim := context.WithTimeout(context.Background(), 10*time.Second)
-	defer fim()
-	cmd := exec.CommandContext(ctx, "gst-launch-1.0", argsDaSonda(no)...)
-	cmd.ExtraFiles = []*os.File{pw}
-	out, err := cmd.CombinedOutput()
-	if l, a, ok := tamanhoNasCaps(string(out)); ok {
-		registrar(fmt.Sprintf("portal: a imagem tem %d×%d", l, a))
-		return l, a, nil
-	}
-	return 0, 0, fmt.Errorf("%v: %s", err, ultimaLinha(string(out)))
+	return &pontePipeWire{portal: p, no: f.No, largura: f.Largura, altura: f.Altura, parou: make(chan struct{})}, nil
 }
 
 // pontePipeWire é a Fonte da gravação no Wayland: o gst-launch-1.0 lendo o

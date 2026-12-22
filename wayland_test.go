@@ -151,29 +151,16 @@ func TestLerFluxosDoStart(t *testing.T) {
 
 const interfaceRequestDeTeste = "org.freedesktop.portal.Request"
 
-func TestTamanhoNasCaps(t *testing.T) {
-	saida := `Setting pipeline to PAUSED ...
-Pipeline is live and does not need PREROLL ...
-/GstPipeline:pipeline0/GstPipeWireSrc:pipewiresrc0.GstPad:src: caps = video/x-raw, format=(string)BGRx, width=(int)2560, height=(int)1600, framerate=(fraction)0/1, max-framerate=(fraction)60/1
-/GstPipeline:pipeline0/GstVideoConvert:videoconvert0.GstPad:src: caps = video/x-raw, format=(string)BGRx, width=(int)2560, height=(int)1600
-Got EOS from element "pipeline0".`
-	l, a, ok := tamanhoNasCaps(saida)
-	if !ok || l != 2560 || a != 1600 {
-		t.Errorf("caps: %d×%d %v", l, a, ok)
-	}
-	if _, _, ok := tamanhoNasCaps("ERROR: from element /GstPipeline:pipeline0/GstPipeWireSrc:pipewiresrc0: target not found"); ok {
-		t.Error("sem caps, sem tamanho")
-	}
-}
-
 func TestTamanhoTravado(t *testing.T) {
 	for _, c := range []struct{ l, a, largura, ql, qa int }{
 		{3840, 2160, 1920, 1920, 1080},
-		{1280, 720, 1920, 1280, 720}, // não estica
-		{1366, 768, 0, 1366, 768},
-		{1001, 751, 0, 1000, 750}, // pares, para o H.264
-		{2560, 1600, 1920, 1920, 1200},
-		{2879, 1799, 1920, 1920, 1200},
+		{1280, 720, 1920, 1920, 1080}, // a 1920, como o ffmpeg do X11 faz
+		{1280, 800, 1920, 1920, 1200}, // tela com escala 2: o portal diz a metade
+		{1366, 768, 0, 1366, 768},     // tamanho real
+		{1001, 751, 0, 1000, 750},     // pares, para o H.264
+		{800, 1000, 1920, 1920, 2400}, // janela em pé
+		{0, 0, 1920, 1920, 1080},      // o portal não disse
+		{0, 0, 0, 1920, 1080},
 	} {
 		if l, a := tamanhoTravado(c.l, c.a, c.largura); l != c.ql || a != c.qa {
 			t.Errorf("%d×%d até %d: %d×%d, queria %d×%d", c.l, c.a, c.largura, l, a, c.ql, c.qa)
@@ -188,10 +175,6 @@ func TestArgsDaPonte(t *testing.T) {
 		"! video/x-raw,format=BGRx,width=1920,height=1080,pixel-aspect-ratio=1/1,framerate=30/1 ! fdsink fd=4 sync=false"
 	if got != quer {
 		t.Errorf("gst:\n %s\nqueria\n %s", got, quer)
-	}
-	got = strings.Join(argsDaSonda(57), " ")
-	if !strings.Contains(got, "pipewiresrc fd=3 path=57 num-buffers=1") || !strings.HasPrefix(got, "-v ") {
-		t.Errorf("sonda: %s", got)
 	}
 	got = strings.Join(argsDoRawvideo(1920, 1080, 30), " ")
 	if got != "-thread_queue_size 512 -f rawvideo -pix_fmt bgr0 -video_size 1920x1080 -framerate 30 -i pipe:3" {

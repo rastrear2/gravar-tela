@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -202,35 +201,23 @@ func parDeInteiros(v interface{}) (int, int) {
 	return int(a), int(b)
 }
 
-// argsDaSonda: o GStreamer pega um quadro só, para saber o tamanho de
-// verdade da imagem em pixels. O "size" do portal é no espaço do compositor:
-// numa tela com escala 2, a metade.
-func argsDaSonda(no uint32) []string {
-	return []string{"-v",
-		"pipewiresrc", "fd=3", fmt.Sprintf("path=%d", no), "num-buffers=1", "always-copy=true",
-		"!", "videoconvert", "!", "video/x-raw,format=BGRx", "!", "fakesink"}
-}
-
-// capsComTamanho: a linha do "gst-launch-1.0 -v" com o formato negociado.
-var capsComTamanho = regexp.MustCompile(`video/x-raw.*?width=\(int\)(\d+), height=\(int\)(\d+)`)
-
-// tamanhoNasCaps: o tamanho da imagem na saída do "gst-launch-1.0 -v".
-func tamanhoNasCaps(saida string) (int, int, bool) {
-	m := capsComTamanho.FindStringSubmatch(saida)
-	if m == nil {
-		return 0, 0, false
-	}
-	l, _ := strconv.Atoi(m[1])
-	a, _ := strconv.Atoi(m[2])
-	return l, a, l > 0 && a > 0
-}
-
 // tamanhoTravado: o tamanho fixo da imagem que vai pelo cano, em números
-// pares. Já reduzido à largura do vídeo (uma tela 4K a 30 quadros por
-// segundo passaria 1 GB/s pelo cano; reduzida a 1920, 250 MB/s). Com
-// largura 0, o tamanho real.
+// pares. Com a largura do vídeo, já nela, na proporção que o portal informa
+// (o ffmpeg do X11 também leva a tela a essa largura). A proporção, e não o
+// tamanho: o "size" do portal é no espaço do compositor, e numa tela com
+// escala 2 ele é a metade dos pixels de verdade; a escala do GStreamer parte
+// dos pixels de verdade e não perde nitidez. Uma tela 4K passaria 1 GB/s
+// pelo cano; levada a 1920, 250 MB/s. Com largura 0 (o tamanho real), vale
+// o tamanho do portal; sem ele, 16:9.
+//
+// Não dá para medir antes: um segundo leitor no mesmo nó (uma sonda que
+// pegasse um quadro e saísse) derrubou o portal do wlroots no CI, com
+// "session already has a frame object" (21/12/2026).
 func tamanhoTravado(l, a, largura int) (int, int) {
-	if largura > 0 && l > largura {
+	if l <= 0 || a <= 0 {
+		l, a = 1920, 1080
+	}
+	if largura > 0 {
 		a = int(float64(a)*float64(largura)/float64(l) + 0.5)
 		l = largura
 	}
@@ -263,7 +250,7 @@ func argsDoRawvideo(l, a, fps int) []string {
 }
 
 // elementosDoGstreamer: o que a ponte usa, e de que pacote vem.
-var elementosDoGstreamer = []string{"pipewiresrc", "videoconvert", "videoscale", "videorate", "fdsink", "fakesink"}
+var elementosDoGstreamer = []string{"pipewiresrc", "videoconvert", "videoscale", "videorate", "fdsink"}
 
 // distribuicao: o ID e o ID_LIKE do /etc/os-release, juntos ("ubuntu debian").
 func distribuicao(osRelease string) string {
