@@ -369,8 +369,8 @@ func (g *Gravacao) pedirParada() {
 // Com uma Fonte (Wayland), a ordem é: o ffmpeg primeiro, que para de ler o
 // cano e fecha o MP4; depois o GStreamer; por último a sessão do portal.
 // Parar o GStreamer antes deixaria o ffmpeg esperando o microfone, que não
-// acaba. Se o ffmpeg não sair em 3 s (esperando um quadro que não vem), a
-// Fonte fecha o cano, e o fim do cano também fecha o MP4.
+// acaba. Se o ffmpeg não sair em 1 s, a Fonte fecha o cano: o "q" já foi,
+// e o fim do cano o faz terminar.
 func (g *Gravacao) Parar() error {
 	g.parando.Store(true)
 	g.pedirParada()
@@ -379,9 +379,10 @@ func (g *Gravacao) Parar() error {
 		select {
 		case <-g.fim:
 			acabou = true
-		case <-time.After(3 * time.Second):
-			// O ffmpeg pode estar esperando um quadro que não vem: o fim do
-			// cano o faz fechar o MP4.
+		case <-time.After(time.Second):
+			// Depois do "q", o ffmpeg ainda espera o fim do cano para sair
+			// (visto no CI: sem isto, a parada levava 3 s ou mais). O fim do
+			// cano também fecha o MP4 quando o quadro não vem.
 			g.fonte.Fechar()
 		}
 	}

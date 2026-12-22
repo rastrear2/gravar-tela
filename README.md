@@ -35,20 +35,53 @@ conferir o que o programa faz, melhorar e compartilhar.
 |---|---|---|
 | Mac (macOS 13 ou mais novo, chip Apple ou Intel) | `Gravar-Tela-<versão>-mac.dmg` | Abra o .dmg e arraste o Gravar Tela para Aplicativos. Na primeira gravação o Mac pede a permissão de Gravação de Tela (e de Microfone e Câmera, se usar). |
 | Windows 10 ou 11, 64 bits | `Gravar-Tela-<versão>-windows.exe` | Instala só para o seu usuário, sem pedir administrador. O ícone fica perto do relógio (se não aparecer, clique na setinha ^). |
-| Linux com X11 (Ubuntu, Debian, Mint e derivados), 64 bits | `Gravar-Tela-<versão>-linux-amd64.deb` (ou `arm64`) | `sudo apt install ./Gravar-Tela-<versão>-linux-amd64.deb`: já instala o ffmpeg da distribuição. Veja [Linux](#linux) abaixo. |
-| Outro Linux com X11 | `Gravar-Tela-<versão>-linux-amd64.tar.gz` (ou `arm64`) | Descompacte e rode `./instalar.sh`: instala só para o seu usuário, em `~/.local`, sem sudo. Instale antes o ffmpeg da distribuição. |
+| Linux com X11 ou Wayland (Ubuntu, Debian, Mint e derivados), 64 bits | `Gravar-Tela-<versão>-linux-amd64.deb` (ou `arm64`) | `sudo apt install ./Gravar-Tela-<versão>-linux-amd64.deb`: já instala o ffmpeg da distribuição e, para o Wayland, o GStreamer com o plugin do PipeWire. Veja [Linux](#linux) abaixo. |
+| Outro Linux com X11 ou Wayland | `Gravar-Tela-<versão>-linux-amd64.tar.gz` (ou `arm64`) | Descompacte e rode `./instalar.sh`: instala só para o seu usuário, em `~/.local`, sem sudo. Instale antes o ffmpeg da distribuição (e, no Wayland, o GStreamer: veja abaixo). |
 
 Os vídeos ficam em **Filmes › Gravar Tela** (Mac) ou **Vídeos › Gravar Tela** (Windows e Linux).
 
 ### Linux
 
-- **Sessão X11 (Xorg), sim; Wayland, ainda não.** No Wayland o sistema não
-  deixa um programa capturar a tela desse jeito, e o vídeo sairia preto: o
-  Gravar Tela avisa antes de gravar, em vez de gravar um vídeo vazio. Para
-  usar no Ubuntu, na tela de login clique no seu nome, depois na engrenagem
-  no canto de baixo à direita, e escolha **Ubuntu em Xorg** (ou **GNOME em
-  Xorg**). A gravação no Wayland (pelo PipeWire e o portal de captura de tela)
-  fica para uma próxima versão.
+- **Grava em sessões X11 (Xorg) e Wayland.** O Gravar Tela vê qual é a sua
+  sessão e escolhe o caminho sozinho.
+- **No Wayland, quem escolhe o que gravar é o sistema.** Um programa não pode
+  capturar a tela por conta própria no Wayland: ele pede ao portal de captura
+  de tela (o mesmo que o navegador usa para compartilhar a tela numa
+  reunião), e o sistema mostra a janela dele para você escolher **a tela
+  inteira ou uma janela**. A escolha fica guardada: as próximas gravações
+  começam sem perguntar. Para trocar, use **Escolher tela ou janela…** no
+  menu. Enquanto grava, o sistema mostra o aviso dele de que a tela está
+  sendo gravada.
+- **O que muda no Wayland:**
+  - os monitores não aparecem pelo nome no menu (a escolha é a da janela do
+    sistema), e **a área da tela** (arrastar um retângulo) **ainda não
+    funciona**: no Wayland um programa não pode cobrir a tela para você
+    arrastar, nem saber onde as janelas estão. Para gravar só um pedaço,
+    escolha uma janela;
+  - **a contagem 3, 2, 1** aparece no meio da tela principal quando há o
+    XWayland (o GNOME e o KDE têm); sem ele, o ícone pisca com os segundos
+    e sai uma notificação rápida;
+  - uma janela redimensionada no meio da gravação continua no vídeo, encaixada
+    com bordas pretas;
+  - com `-largura 0` (o tamanho real), numa tela com escala (200 %, por
+    exemplo), o vídeo sai no tamanho lógico da tela, e não nos pixels de
+    verdade.
+- **O que o Wayland precisa:** o portal de captura do seu ambiente e o
+  GStreamer com o plugin do PipeWire. O Ubuntu e o Fedora já vêm com o portal;
+  o `.deb` já recomenda o GStreamer. Se faltar algo, o Gravar Tela avisa o
+  comando. À mão:
+  - Ubuntu e Debian: `sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base`
+  - Fedora: `sudo dnf install gstreamer1 pipewire-gstreamer gstreamer1-plugins-base`
+  - Arch: `sudo pacman -S gstreamer gst-plugin-pipewire gst-plugins-base`
+  - O portal: `xdg-desktop-portal` e o do ambiente: `xdg-desktop-portal-gnome`
+    (GNOME), `xdg-desktop-portal-kde` (KDE) ou `xdg-desktop-portal-wlr` (Sway e
+    outros com wlroots).
+- **Onde foi testado no Wayland:** o GitHub Actions grava de verdade num Sway
+  (wlroots) sem monitor, pelo portal do wlroots, com o PipeWire, e confere o
+  vídeo. O GNOME (Mutter) e o KDE (KWin) usam o mesmo portal padrão e o mesmo
+  PipeWire, mas ainda não passaram por uma prova automática. No wlroots, o
+  portal antigo de algumas distribuições às vezes não manda o primeiro
+  quadro: o Gravar Tela percebe e religa a captura sozinho.
 - **O ffmpeg é o da distribuição** (`sudo apt install ffmpeg`). O `.deb` já
   pede ele; quem usa o `.tar.gz` instala antes.
 - **O ícone na bandeja** usa o padrão AppIndicator. O Ubuntu já vem com ele;
@@ -105,7 +138,10 @@ Depois:
 A prova no Linux de verdade é o workflow [`linux.yml`](.github/workflows/linux.yml)
 do GitHub Actions, que só roda quando alguém pede (`gh workflow run linux.yml`):
 compila, roda os testes num Xvfb com dois monitores (sem e com compositor),
-grava 4 s pelo Terminal e confere o vídeo, e instala o `.deb` e o `.tar.gz`.
+grava 4 s pelo Terminal e confere o vídeo, e instala o `.deb` e o `.tar.gz`. O
+job `wayland` sobe um Sway sem monitor com o PipeWire e o portal do wlroots
+(o roteiro é o [`.github/prova-wayland.sh`](.github/prova-wayland.sh)), grava
+pelo portal e confere a cor e a duração do vídeo.
 
 A versão está no arquivo `VERSAO`.
 
@@ -134,6 +170,15 @@ primeira vez o Windows mostra "O Windows protegeu o computador". Clique em
 - `contagem/contagem.swift` (Mac) e `contagem_desenho.go` + `contagem_windows.go`
   (Windows) ou `contagem_linux.go` (Linux): o 3, 2, 1. A captura grava a janela da contagem, então o ffmpeg
   só abre depois que ela some.
+- `wayland.go`, `portal_linux.go`: o Linux com Wayland. A tela vem do portal
+  `org.freedesktop.portal.ScreenCast` pelo DBus (CreateSession, SelectSources
+  com `persist_mode=2` e o `restore_token` guardado em
+  `~/.config/gravar-tela/wayland.json`, Start e OpenPipeWireRemote). O ffmpeg
+  das distribuições não lê o PipeWire, então o `gst-launch-1.0` (o
+  `pipewiresrc`) lê o nó do portal e passa os quadros crus, num tamanho fixo,
+  por um cano: o ffmpeg os lê como `rawvideo`, e a webcam, o microfone e o
+  codificador são os mesmos do X11. Para parar, o "q" no ffmpeg primeiro, que
+  fecha o MP4; depois o GStreamer; por último a sessão do portal.
 - `x11.go`, `x11_linux.go`, `monitores_linux.go`, `selecao_linux.go`: o Linux
   conversa com o X11 em Go puro (sem cgo), pelo
   [xgb](https://github.com/jezek/xgb): monitores pelo RandR, a contagem e a
