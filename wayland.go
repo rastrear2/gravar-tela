@@ -230,14 +230,17 @@ func tamanhoTravado(l, a, largura int) (int, int) {
 // ffmpeg, que lê quadros crus de tamanho fixo, não se perde. O keepalive-time
 // reenvia o último quadro quando a tela fica parada (o GNOME só manda quadro
 // quando algo muda), e o videorate completa os N quadros por segundo: o
-// vídeo anda no tempo do relógio, junto com o microfone.
+// vídeo anda no tempo do relógio, junto com o microfone. O videorate começa
+// no primeiro quadro (skip-to-first) e não enche buracos de mais de 1 s: no
+// CI, o relógio do PipeWire pulou na primeira conexão ao nó, e o videorate
+// encheu 15 s de quadros repetidos num vídeo de 7 s (21/12/2026).
 func argsDoGstreamer(no uint32, fps, l, a int) []string {
 	return []string{"-q", "-e",
 		"pipewiresrc", "fd=3", fmt.Sprintf("path=%d", no), "do-timestamp=true", "always-copy=true",
 		fmt.Sprintf("keepalive-time=%d", max(10, 1000/max(1, fps))),
 		"!", "videoconvert",
 		"!", "videoscale", "add-borders=true",
-		"!", "videorate",
+		"!", "videorate", "skip-to-first=true", "max-duplication-time=1000000000",
 		"!", fmt.Sprintf("video/x-raw,format=BGRx,width=%d,height=%d,pixel-aspect-ratio=1/1,framerate=%d/1", l, a, fps),
 		"!", "fdsink", "fd=4", "sync=false"}
 }

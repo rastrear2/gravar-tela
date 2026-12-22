@@ -91,11 +91,16 @@ cat "$REG/listar.txt"
 [ -n "$pronto" ] || { echo "::error::o portal ScreenCast não respondeu"; exit 1; }
 grep -q "^GStreamer: gst-launch-1.0 e pipewiresrc instalados" "$REG/listar.txt"
 
+# confere <vídeo> <segundos de relógio que a gravação levou>
 confere() {
   ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -show_entries format=duration -of default=nw=1 "$1" | tee "$REG/probe.txt"
   grep -q "codec_type=video" "$REG/probe.txt"
   duracao=$(sed -n 's/^duration=//p' "$REG/probe.txt")
   awk -v d="$duracao" 'BEGIN { exit !(d > 2) }' || { echo "::error::$1 tem só $duracao s"; exit 1; }
+  # Nem mais longo que o tempo de relógio: quadro repetido demais
+  # desencontra a imagem do microfone.
+  echo "duração $duracao s; o programa rodou $2 s"
+  awk -v d="$duracao" -v r="$2" 'BEGIN { exit !(d <= r) }' || { echo "::error::$1 tem $duracao s, mais que os $2 s de relógio"; exit 1; }
   # A cor do fundo (#3366cc = 51, 102, 204) tem de estar no vídeo.
   cor=$(ffmpeg -v error -ss 2 -i "$1" -frames:v 1 -vf scale=1:1 -f rawvideo -pix_fmt rgb24 - | od -An -tu1)
   echo "cor média: $cor"
@@ -105,20 +110,24 @@ confere() {
 
 # Gravar 4 s, com a contagem (sem XWayland, ela vai pelo Terminal). No
 # meio, o nó do PipeWire que o portal criou tem de existir.
+inicio=$(date +%s.%N)
 "$BIN" -terminal -duracao 4s -contagem 1 -mostrar=false -saida /tmp/wayland.mp4 < /dev/null > "$REG/gravar.txt" 2>&1 &
 gravando=$!
 sleep 4
 pw-cli ls Node | tee "$REG/nos.txt" || true
 wait "$gravando" || { cat "$REG/gravar.txt"; echo "::error::a gravação falhou"; exit 1; }
+relogio=$(awk -v a="$inicio" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
 cat "$REG/gravar.txt"
 grep -q "xdpw\|xdg-desktop-portal-wlr" "$REG/nos.txt" && echo "nó do portal no PipeWire: sim" || echo "::warning::o nó do portal não apareceu no pw-cli"
-confere /tmp/wayland.mp4
+confere /tmp/wayland.mp4 "$relogio"
 
 # A escolha guardada (só no portal com a versão 4 ou mais).
 if [ -f "$XDG_CONFIG_HOME/gravar-tela/wayland.json" ]; then
   echo "escolha guardada:"; sed 's/"restore_token": ".*"/"restore_token": "(guardado)"/' "$XDG_CONFIG_HOME/gravar-tela/wayland.json"
+  inicio=$(date +%s.%N)
   "$BIN" -terminal -duracao 3s -mostrar=false -saida /tmp/wayland-de-novo.mp4 < /dev/null
-  confere /tmp/wayland-de-novo.mp4
+  relogio=$(awk -v a="$inicio" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+  confere /tmp/wayland-de-novo.mp4 "$relogio"
 else
   echo "o portal não devolveu restore_token (versão < 4): a escolha não fica guardada"
 fi

@@ -171,7 +171,7 @@ func TestTamanhoTravado(t *testing.T) {
 func TestArgsDaPonte(t *testing.T) {
 	got := strings.Join(argsDoGstreamer(57, 30, 1920, 1080), " ")
 	quer := "-q -e pipewiresrc fd=3 path=57 do-timestamp=true always-copy=true keepalive-time=33 " +
-		"! videoconvert ! videoscale add-borders=true ! videorate " +
+		"! videoconvert ! videoscale add-borders=true ! videorate skip-to-first=true max-duplication-time=1000000000 " +
 		"! video/x-raw,format=BGRx,width=1920,height=1080,pixel-aspect-ratio=1/1,framerate=30/1 ! fdsink fd=4 sync=false"
 	if got != quer {
 		t.Errorf("gst:\n %s\nqueria\n %s", got, quer)
