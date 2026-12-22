@@ -283,6 +283,7 @@ type pontePipeWire struct {
 
 	mu      sync.Mutex
 	gst     *gstRodando // o GStreamer da vez
+	ffmpeg  *os.File    // a ponta de escrita do cano do ffmpeg
 	parando bool
 	parou   chan struct{}
 	erro    error
@@ -350,9 +351,10 @@ func (f *pontePipeWire) ligarGst(args []string) (*gstRodando, error) {
 	return g, nil
 }
 
-// desligar: SIGINT (com o -e, o GStreamer termina o fluxo direito) e, se não
-// bastar, kill.
+// desligar: fecha o cano (o GStreamer preso escrevendo nele sai na hora),
+// SIGINT e, se não bastar, kill.
 func (g *gstRodando) desligar() {
+	g.cano.Close()
 	select {
 	case <-g.fim:
 	default:
@@ -364,7 +366,6 @@ func (g *gstRodando) desligar() {
 			<-g.fim
 		}
 	}
-	g.cano.Close()
 }
 
 // motivo: por que o GStreamer parou, pela última linha que ele escreveu.
@@ -395,7 +396,7 @@ func (f *pontePipeWire) Abrir(fps, largura int) (*os.File, []string, error) {
 		return nil, nil, err
 	}
 	f.mu.Lock()
-	f.gst = g
+	f.gst, f.ffmpeg = g, w
 	f.mu.Unlock()
 	go f.revezar(g, w, args, l*a*4)
 	return r, argsDoRawvideo(l, a, fps), nil
@@ -483,8 +484,13 @@ func (f *pontePipeWire) Fechar() {
 	f.fechar.Do(func() {
 		f.mu.Lock()
 		f.parando = true
-		g := f.gst
+		g, ffmpeg := f.gst, f.ffmpeg
 		f.mu.Unlock()
+		if ffmpeg != nil {
+			// O revezador pode estar preso escrevendo para um ffmpeg que já
+			// parou de ler: fechar o solta.
+			ffmpeg.Close()
+		}
 		if g != nil {
 			g.desligar()
 			select {
