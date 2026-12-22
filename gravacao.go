@@ -369,20 +369,35 @@ func (g *Gravacao) pedirParada() {
 // Com uma Fonte (Wayland), a ordem é: o ffmpeg primeiro, que para de ler o
 // cano e fecha o MP4; depois o GStreamer; por último a sessão do portal.
 // Parar o GStreamer antes deixaria o ffmpeg esperando o microfone, que não
-// acaba.
+// acaba. Se o ffmpeg não sair em 3 s (esperando um quadro que não vem), a
+// Fonte fecha o cano, e o fim do cano também fecha o MP4.
 func (g *Gravacao) Parar() error {
 	g.parando.Store(true)
 	g.pedirParada()
-	select {
-	case <-g.fim:
-	case <-time.After(10 * time.Second):
-		// O "q" não chegou: o SIGINT também fecha o MP4 direito (no Windows
-		// não há sinal, e o Signal só falha). Matar é o último recurso.
-		g.cmd.Process.Signal(os.Interrupt)
+	acabou := false
+	if g.fonte != nil {
+		select {
+		case <-g.fim:
+			acabou = true
+		case <-time.After(3 * time.Second):
+			// O ffmpeg pode estar esperando um quadro que não vem: o fim do
+			// cano o faz fechar o MP4.
+			g.fonte.Fechar()
+		}
+	}
+	if !acabou {
 		select {
 		case <-g.fim:
 		case <-time.After(10 * time.Second):
-			g.cmd.Process.Kill()
+			// O "q" não chegou: o SIGINT também fecha o MP4 direito (no
+			// Windows não há sinal, e o Signal só falha). Matar é o último
+			// recurso.
+			g.cmd.Process.Signal(os.Interrupt)
+			select {
+			case <-g.fim:
+			case <-time.After(10 * time.Second):
+				g.cmd.Process.Kill()
+			}
 		}
 	}
 	if _, err := os.Stat(g.Arquivo); err != nil {

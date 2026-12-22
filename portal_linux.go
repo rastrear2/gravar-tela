@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -265,17 +266,36 @@ func prepararWayland() (*pontePipeWire, error) {
 }
 
 // pontePipeWire é a Fonte da gravação no Wayland: o gst-launch-1.0 lendo o
-// nó do portal e escrevendo os quadros crus num cano que o ffmpeg lê.
+// nó do portal e escrevendo os quadros crus num cano, e um revezador que
+// passa os quadros, inteiros, para o cano que o ffmpeg lê.
+//
+// O revezador existe por causa do começo: o portal do wlroots das
+// distribuições de 2026 às vezes não manda o primeiro quadro (o defeito
+// "stream freezing on PipeWire buffer starvation", corrigido no
+// xdg-desktop-portal-wlr em julho de 2026). Sem quadro em alguns segundos, o
+// revezador fecha esse GStreamer e abre outro, e o ffmpeg nem percebe: lê o
+// mesmo cano. Depois do primeiro quadro, não troca mais (trocar com um
+// quadro em andamento derruba o portal antigo).
 type pontePipeWire struct {
 	portal          *portal
 	no              uint32
 	largura, altura int
 
-	gst    *exec.Cmd
-	erros  saidaComTrava
-	parou  chan struct{}
-	erro   error
-	fechar sync.Once
+	mu      sync.Mutex
+	gst     *gstRodando // o GStreamer da vez
+	parando bool
+	parou   chan struct{}
+	erro    error
+	fechar  sync.Once
+}
+
+// gstRodando é um gst-launch-1.0 ligado ao nó.
+type gstRodando struct {
+	cmd   *exec.Cmd
+	cano  *os.File // a ponta de leitura do cano dele
+	saida saidaComTrava
+	fim   chan struct{}
+	err   error
 }
 
 // saidaComTrava junta o que o gst-launch-1.0 escreve.
@@ -296,44 +316,152 @@ func (s *saidaComTrava) String() string {
 	return s.b.String()
 }
 
-func (f *pontePipeWire) Abrir(fps, largura int) (*os.File, []string, error) {
+// Quanto o primeiro quadro pode demorar, e quantas vezes o GStreamer é
+// religado por falta dele.
+const (
+	esperaDoPrimeiroQuadro = 4 * time.Second
+	religarSemQuadro       = 3
+)
+
+// ligarGst abre um GStreamer novo no nó, com um fd novo do portal.
+func (f *pontePipeWire) ligarGst(args []string) (*gstRodando, error) {
 	pw, err := f.portal.abrirPipeWire()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer pw.Close()
 	r, w, err := os.Pipe()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer w.Close()
+	g := &gstRodando{cmd: exec.Command("gst-launch-1.0", args...), cano: r, fim: make(chan struct{})}
+	g.cmd.ExtraFiles = []*os.File{pw, w} // fd 3 e fd 4
+	g.cmd.Stdout = &g.saida
+	g.cmd.Stderr = &g.saida
+	if err := g.cmd.Start(); err != nil {
+		r.Close()
+		return nil, fmt.Errorf("não consegui iniciar o gst-launch-1.0: %w", err)
+	}
+	go func() {
+		g.err = g.cmd.Wait()
+		close(g.fim)
+	}()
+	return g, nil
+}
+
+// desligar: SIGINT (com o -e, o GStreamer termina o fluxo direito) e, se não
+// bastar, kill.
+func (g *gstRodando) desligar() {
+	select {
+	case <-g.fim:
+	default:
+		g.cmd.Process.Signal(syscall.SIGINT)
+		select {
+		case <-g.fim:
+		case <-time.After(3 * time.Second):
+			g.cmd.Process.Kill()
+			<-g.fim
+		}
+	}
+	g.cano.Close()
+}
+
+// motivo: por que o GStreamer parou, pela última linha que ele escreveu.
+func (g *gstRodando) motivo() error {
+	<-g.fim
+	saida := strings.TrimSpace(g.saida.String())
+	if saida != "" {
+		registrar("gst-launch-1.0: " + saida)
+		return fmt.Errorf("a captura do Wayland parou (%s)", ultimaLinha(saida))
+	}
+	if g.err != nil {
+		return fmt.Errorf("a captura do Wayland parou (%v)", g.err)
+	}
+	return errors.New("a captura do Wayland terminou")
+}
+
+func (f *pontePipeWire) Abrir(fps, largura int) (*os.File, []string, error) {
 	l, a := tamanhoTravado(f.largura, f.altura, largura)
 	args := argsDoGstreamer(f.no, fps, l, a)
-	f.gst = exec.Command("gst-launch-1.0", args...)
-	f.gst.ExtraFiles = []*os.File{pw, w} // fd 3 e fd 4
-	f.gst.Stdout = &f.erros
-	f.gst.Stderr = &f.erros
-	if err := f.gst.Start(); err != nil {
-		r.Close()
-		return nil, nil, fmt.Errorf("não consegui iniciar o gst-launch-1.0: %w", err)
+	g, err := f.ligarGst(args)
+	if err != nil {
+		return nil, nil, err
 	}
 	registrar("gst-launch-1.0 " + strings.Join(args, " "))
-	go func() {
-		err := f.gst.Wait()
-		if err != nil {
-			if saida := strings.TrimSpace(f.erros.String()); saida != "" {
-				registrar("gst-launch-1.0: " + saida)
-				err = fmt.Errorf("a captura do Wayland parou (%s)", ultimaLinha(saida))
-			} else {
-				err = fmt.Errorf("a captura do Wayland parou (%v)", err)
-			}
-		} else {
-			err = errors.New("a captura do Wayland terminou")
+	r, w, err := os.Pipe()
+	if err != nil {
+		g.desligar()
+		return nil, nil, err
+	}
+	f.mu.Lock()
+	f.gst = g
+	f.mu.Unlock()
+	go f.revezar(g, w, args, l*a*4)
+	return r, argsDoRawvideo(l, a, fps), nil
+}
+
+// revezar passa os quadros do GStreamer para o ffmpeg, um quadro inteiro de
+// cada vez (assim um GStreamer religado não desalinha a imagem).
+func (f *pontePipeWire) revezar(g *gstRodando, ffmpeg *os.File, args []string, quadro int) {
+	buf := make([]byte, quadro)
+	var err error
+	defer func() {
+		ffmpeg.Close() // o ffmpeg vê o fim do cano e fecha o MP4
+		f.mu.Lock()
+		if f.gst != nil {
+			go f.gst.desligar()
+		}
+		if f.parando {
+			err = nil
 		}
 		f.erro = err
+		f.mu.Unlock()
 		close(f.parou)
 	}()
-	return r, argsDoRawvideo(l, a, fps), nil
+	for tentativa := 1; ; tentativa++ {
+		g.cano.SetReadDeadline(time.Now().Add(esperaDoPrimeiroQuadro))
+		_, err = io.ReadFull(g.cano, buf)
+		if err == nil {
+			break
+		}
+		f.mu.Lock()
+		parando := f.parando
+		f.mu.Unlock()
+		if parando {
+			return
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) || tentativa > religarSemQuadro {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				err = errors.New("o portal não mandou nenhum quadro da tela")
+			} else {
+				err = g.motivo()
+			}
+			return
+		}
+		registrar(fmt.Sprintf("gst-launch-1.0: nenhum quadro em %v; religando (%d de %d)", esperaDoPrimeiroQuadro, tentativa, religarSemQuadro))
+		g.desligar()
+		novo, e := f.ligarGst(args)
+		if e != nil {
+			err = e
+			return
+		}
+		f.mu.Lock()
+		f.gst = novo
+		f.mu.Unlock()
+		g = novo
+	}
+	g.cano.SetReadDeadline(time.Time{})
+	registrar("gst-launch-1.0: o primeiro quadro chegou")
+	for {
+		if _, err = ffmpeg.Write(buf); err != nil {
+			return // o ffmpeg parou de ler
+		}
+		if _, err = io.ReadFull(g.cano, buf); err != nil {
+			err = g.motivo()
+			return
+		}
+	}
 }
 
 func (f *pontePipeWire) Parou() <-chan struct{} { return f.parou }
@@ -347,21 +475,21 @@ func (f *pontePipeWire) Erro() error {
 	}
 }
 
-// Fechar vem depois que o ffmpeg já fechou o MP4: o GStreamer recebe o
-// SIGINT (com o -e, termina o fluxo direito), e a sessão do portal acaba.
+// Fechar: o GStreamer para, o revezador fecha o cano do ffmpeg e a sessão do
+// portal acaba (o aviso de tela sendo gravada some). Quando o ffmpeg já
+// fechou o MP4, é só limpeza; quando ele ainda espera um quadro, o fim do
+// cano o faz fechar.
 func (f *pontePipeWire) Fechar() {
 	f.fechar.Do(func() {
-		if f.gst != nil && f.gst.Process != nil {
+		f.mu.Lock()
+		f.parando = true
+		g := f.gst
+		f.mu.Unlock()
+		if g != nil {
+			g.desligar()
 			select {
 			case <-f.parou:
-			default:
-				f.gst.Process.Signal(syscall.SIGINT)
-				select {
-				case <-f.parou:
-				case <-time.After(3 * time.Second):
-					f.gst.Process.Kill()
-					<-f.parou
-				}
+			case <-time.After(5 * time.Second):
 			}
 		}
 		f.portal.fecharSessao()

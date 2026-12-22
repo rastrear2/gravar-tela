@@ -124,10 +124,15 @@ confere /tmp/wayland.mp4 "$relogio"
 # A escolha guardada (só no portal com a versão 4 ou mais).
 if [ -f "$XDG_CONFIG_HOME/gravar-tela/wayland.json" ]; then
   echo "escolha guardada:"; sed 's/"restore_token": ".*"/"restore_token": "(guardado)"/' "$XDG_CONFIG_HOME/gravar-tela/wayland.json"
-  inicio=$(date +%s.%N)
-  "$BIN" -terminal -duracao 3s -mostrar=false -saida /tmp/wayland-de-novo.mp4 < /dev/null
-  relogio=$(awk -v a="$inicio" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
-  confere /tmp/wayland-de-novo.mp4 "$relogio"
+  # Mais três vezes: o portal do wlroots do Ubuntu às vezes não manda o
+  # primeiro quadro, e o programa tem de se virar (religa o GStreamer).
+  for n in 1 2 3; do
+    inicio=$(date +%s.%N)
+    "$BIN" -terminal -duracao 3s -mostrar=false -saida /tmp/wayland-de-novo-$n.mp4 < /dev/null
+    relogio=$(awk -v a="$inicio" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+    confere /tmp/wayland-de-novo-$n.mp4 "$relogio"
+  done
+  grep -c "religando" ~/.local/state/gravar-tela/gravar-tela.log | sed 's/^/vezes que o GStreamer foi religado por falta do primeiro quadro: /' || true
 else
   echo "o portal não devolveu restore_token (versão < 4): a escolha não fica guardada"
 fi
