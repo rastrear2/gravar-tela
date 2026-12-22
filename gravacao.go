@@ -101,7 +101,7 @@ type EntradaDeTela struct {
 // Fonte é um programa que entrega a imagem da tela ao ffmpeg por um cano.
 type Fonte interface {
 	// Abrir liga o programa e volta o cano, que o ffmpeg recebe como fd 3, e
-	// os argumentos da entrada do ffmpeg que o leem (pipe:3).
+	// os argumentos da entrada do ffmpeg que o leem.
 	Abrir(fps, largura int) (*os.File, []string, error)
 	// Parou fecha quando o programa termina; Erro diz por quê.
 	Parou() <-chan struct{}
@@ -297,7 +297,7 @@ func comecarCom(bin string, o Opcoes, ap Aparelhos, tela EntradaDeTela, saida st
 	cmd := exec.Command(bin, args...)
 	prepararProcesso(cmd)
 	if cano != nil {
-		cmd.ExtraFiles = []*os.File{cano} // fd 3: pipe:3
+		cmd.ExtraFiles = []*os.File{cano} // o fd 3 do ffmpeg
 	}
 	stdin, _ := cmd.StdinPipe()
 	var erros strings.Builder
@@ -375,8 +375,15 @@ func (g *Gravacao) Parar() error {
 	g.pedirParada()
 	select {
 	case <-g.fim:
-	case <-time.After(20 * time.Second):
-		g.cmd.Process.Kill()
+	case <-time.After(10 * time.Second):
+		// O "q" não chegou: o SIGINT também fecha o MP4 direito (no Windows
+		// não há sinal, e o Signal só falha). Matar é o último recurso.
+		g.cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-g.fim:
+		case <-time.After(10 * time.Second):
+			g.cmd.Process.Kill()
+		}
 	}
 	if _, err := os.Stat(g.Arquivo); err != nil {
 		return errors.New("o arquivo não foi gravado")

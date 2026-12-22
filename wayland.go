@@ -9,7 +9,7 @@ package main
 // O caminho da imagem no Wayland:
 //
 //	portal ScreenCast (DBus) ─► nó do PipeWire ─► gst-launch-1.0 (pipewiresrc)
-//	   ─► cano ─► ffmpeg (-f rawvideo -i pipe:3) ─► o mesmo filtro e o mesmo
+//	   ─► cano ─► ffmpeg (-f rawvideo -i /dev/fd/3) ─► o mesmo filtro e o mesmo
 //	   codificador do X11, com a webcam e o microfone de sempre.
 //
 // O ffmpeg das distribuições não lê o PipeWire: o "pipewiregrab" foi proposto
@@ -243,10 +243,12 @@ func argsDoGstreamer(no uint32, fps, l, a int) []string {
 }
 
 // argsDoRawvideo: a entrada do ffmpeg que lê o cano do GStreamer (o fd 3 do
-// ffmpeg). BGRx do GStreamer é o bgr0 do ffmpeg.
+// ffmpeg). BGRx do GStreamer é o bgr0 do ffmpeg. Pelo /dev/fd/3, e não pelo
+// "pipe:3": com uma entrada "pipe:", o ffmpeg para de ler o teclado, e o "q"
+// que fecha o MP4 não chega (o vídeo saía sem o índice, 21/12/2026).
 func argsDoRawvideo(l, a, fps int) []string {
 	return []string{"-thread_queue_size", "512", "-f", "rawvideo", "-pix_fmt", "bgr0",
-		"-video_size", fmt.Sprintf("%dx%d", l, a), "-framerate", strconv.Itoa(fps), "-i", "pipe:3"}
+		"-video_size", fmt.Sprintf("%dx%d", l, a), "-framerate", strconv.Itoa(fps), "-i", "/dev/fd/3"}
 }
 
 // elementosDoGstreamer: o que a ponte usa, e de que pacote vem.

@@ -177,7 +177,7 @@ func TestArgsDaPonte(t *testing.T) {
 		t.Errorf("gst:\n %s\nqueria\n %s", got, quer)
 	}
 	got = strings.Join(argsDoRawvideo(1920, 1080, 30), " ")
-	if got != "-thread_queue_size 512 -f rawvideo -pix_fmt bgr0 -video_size 1920x1080 -framerate 30 -i pipe:3" {
+	if got != "-thread_queue_size 512 -f rawvideo -pix_fmt bgr0 -video_size 1920x1080 -framerate 30 -i /dev/fd/3" {
 		t.Errorf("ffmpeg: %s", got)
 	}
 }
